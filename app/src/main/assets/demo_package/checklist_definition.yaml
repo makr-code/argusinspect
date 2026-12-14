@@ -1,5 +1,5 @@
-checklist_id: demo_checklist
-checklist_version: "1.0"
+checklist_id: motocross_treuenbrietzen_2026_0042
+checklist_version: "1.0.0"
 sections:
   - id: section_a
     title: "A: Administrative Angaben zur Kontrolle"
@@ -69,5 +69,5 @@ sections:
         question: "Welche Unterlagen wurden vor Ort eingesehen?"
         response_schema: short_text
       - id: d02_fotohinweis
-        question: "Welche Bildnachweise gehören zur Beispieldokumentation?"
+        question: "Welche Bildnachweise gehören zur Inspektionsdokumentation?"
         response_schema: media_reference

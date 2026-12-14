@@ -105,8 +105,52 @@ class PackageParserTest {
     }
 
     @Test
+    fun validatesManifestInspectionIdentityAgainstPackageData() {
+        val identity = """
+            inspection_package:
+              inspection_id: test
+              facility_id: facility
+              title: Test
+              status: completed
+              checklist_reference:
+                checklist_id: checklist
+                checklist_version: "1"
+        """.trimIndent()
+        val manifest = files.getValue("manifest.yaml").replace(
+            "format_version: \"2\"",
+            "format_version: \"2\"\n$identity"
+        )
+
+        assertEquals("test", parser.parse(files + ("manifest.yaml" to manifest)).packageId)
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(
+                files + ("manifest.yaml" to manifest.replace("facility_id: facility", "facility_id: other"))
+            )
+        }
+    }
+
+    @Test
     fun importsManifestDeclaredSectionContextWithoutCreatingAnswers() {
         val manifest = files.getValue("manifest.yaml").replace(
+            "format_version: \"2\"",
+            """
+            format_version: "2"
+            inspection_package:
+              inspection_id: test
+              facility_id: facility
+              title: Test
+              status: completed
+              checklist_reference:
+                checklist_id: checklist
+                checklist_version: "1"
+              history:
+                predecessor_inspection_id: OLD
+              source_packages:
+                - inspection_id: OLD
+                  purpose: Historie
+                  import_mode: reference_only
+            """.trimIndent()
+        ).replace(
             "package_data: package_data.sql",
             """
             package_data: package_data.sql
@@ -121,23 +165,36 @@ class PackageParserTest {
             history:
               section_id: a
               generated_at: "2026-12-14T12:58:13+01:00"
+              source_inspections:
+                - inspection_id: OLD
+                  inspection_date: "2025-06-18"
+                  inspection_type: Routinekontrolle
               prior_findings:
                 - source_inspection_id: OLD
                   related_item_id: q1
                   source_result_reference: OLD/results.yaml#q1
                   finding_summary: Historische Feststellung
+              prior_measures:
+                - measure_id: MEAS_1
+                  source_inspection_id: OLD
+                  related_item_id: q1
+                  title: Nachweis nachreichen
+                  status_at_export: open
         """.trimIndent()
         val assignment = """
             schema_version: "1.0"
             pre_assignment:
               section_id: a
-              inspection_id: NEW
+              inspection_id: test
               created_at: "2026-12-14T12:58:13+01:00"
               instructions:
                 - priority: high
                   related_item_id: q1
                   title: Erneut prüfen
                   instruction: Den Sachverhalt neu feststellen.
+                  historical_reference:
+                    source_inspection_id: OLD
+                    source_measure_id: MEAS_1
         """.trimIndent()
 
         val parsed = parser.parse(
@@ -151,6 +208,66 @@ class PackageParserTest {
         assertEquals("Historische Feststellung", parsed.sectionContexts["a"]
             ?.history?.priorFindings?.single()?.findingSummary)
         assertEquals(listOf("\"Erfüllt\""), parsed.packageAnswers.map { it.valueJson })
+        val sqlWithRelatedHistory = files.getValue("package_data.sql") +
+            """
+
+            INSERT INTO package_answers (question_id, field_id, value_json) VALUES (
+                'q1', 'related_history',
+                '{"prior_inspection_id":"OLD","prior_measure_id":"MEAS_1","follow_up_status":"erledigt"}'
+            );
+            """.trimIndent()
+        parser.parse(
+            files + mapOf(
+                "manifest.yaml" to manifest,
+                "package_data.sql" to sqlWithRelatedHistory,
+                "context/history.yaml" to history,
+                "context/pre_assignment.yaml" to assignment
+            )
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(
+                files + mapOf(
+                    "manifest.yaml" to manifest,
+                    "package_data.sql" to sqlWithRelatedHistory.replace(
+                        "\"prior_inspection_id\":\"OLD\"",
+                        "\"prior_inspection_id\":\"OTHER\""
+                    ),
+                    "context/history.yaml" to history,
+                    "context/pre_assignment.yaml" to assignment
+                )
+            )
+        }
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(
+                files + mapOf(
+                    "manifest.yaml" to manifest,
+                    "context/history.yaml" to history,
+                    "context/pre_assignment.yaml" to assignment.replace(
+                        "inspection_id: test",
+                        "inspection_id: OTHER"
+                    )
+                )
+            )
+        }
+        val manifestWithSecondSource = manifest.replace(
+            "import_mode: reference_only",
+            "import_mode: reference_only\n" +
+                "                - inspection_id: OTHER\n" +
+                "                  purpose: Historie\n" +
+                "                  import_mode: reference_only"
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(
+                files + mapOf(
+                    "manifest.yaml" to manifestWithSecondSource,
+                    "context/history.yaml" to history,
+                    "context/pre_assignment.yaml" to assignment.replace(
+                        "source_inspection_id: OLD",
+                        "source_inspection_id: OTHER"
+                    )
+                )
+            )
+        }
     }
 
     @Test

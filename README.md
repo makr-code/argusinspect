@@ -36,6 +36,13 @@ das Manifest unter `structure`, `presentation` und `storage` sämtliche Vertrags
 Medien-Ablagepfad. Die App legt deren Namen und Ordner daher nicht selbst fest. Es wird ausschließlich
 Format `2` akzeptiert; Pakete ohne deklarative Manifestpfade werden abgewiesen.
 
+Das mitgelieferte v2-Demo-Dataset ist die abgeschlossene Beispielkontrolle
+`ARGUS_INS_2026_0042` der Motocrossanlage Treuenbrietzen. Es enthält eine separate, referenzierte
+Historie aus `ARGUS_INS_2025_0011`, einen Vorbereitungsauftrag für `b03_registerauszug` und ein neues
+2026-Ergebnis, das nur die aktuelle Inspektionsakte befüllt. Die historische Maßnahme bleibt im
+Demo unverändert mit ihrem damaligen Status `open`; der 2026-Nachweis ist kein Überschreiben der
+2025-Akte.
+
 Zugelassen sind JPEG, PNG, WebP, HEIC, MP4, MOV, M4A, MP3, WAV, OGG, PDF, TXT und CSV. Die YAML-Dateien
 können in beliebigen sicheren Unterordnern liegen. Nicht referenzierte Dateien müssen sich innerhalb
 des im Manifest angegebenen Medienpfads befinden. Absolute oder traversierende Pfade, doppelte
