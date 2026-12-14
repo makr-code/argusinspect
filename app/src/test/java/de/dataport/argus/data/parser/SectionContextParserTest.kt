@@ -8,6 +8,30 @@ class SectionContextParserTest {
     private val parser = SectionContextParser()
 
     @Test
+    fun omittedHistoricalReferenceUsesEmptyValues() {
+        val context = parser.parse(
+            "B",
+            null,
+            """
+            schema_version: "1.0"
+            pre_assignment:
+              section_id: B
+              inspection_id: CURRENT
+              created_at: "2026-12-14"
+              instructions:
+                - priority: high
+                  related_item_id: q1
+                  title: Check
+                  instruction: Inspect
+            """.trimIndent()
+        )
+
+        val instruction = context.preAssignment!!.instructions.single()
+        assertEquals("", instruction.sourceInspectionId)
+        assertEquals("", instruction.sourceMeasureId)
+    }
+
+    @Test
     fun parsesHistoricalFindingsMeasuresAndPreAssignment() {
         val context = parser.parse(
             "B",

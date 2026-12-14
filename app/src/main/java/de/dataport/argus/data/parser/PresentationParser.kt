@@ -110,7 +110,7 @@ class PresentationParser @Inject constructor() {
     }
 
     private fun Map<*, *>.objectValue(name: String): Map<*, *> {
-        if (!containsKey(name)) return emptyMap()
+        if (!containsKey(name)) return emptyMap<Any?, Any?>()
         return this[name] as? Map<*, *>
             ?: throw PackageImportException("Presentation-Eigenschaft '$name' muss ein YAML-Objekt sein.")
     }
