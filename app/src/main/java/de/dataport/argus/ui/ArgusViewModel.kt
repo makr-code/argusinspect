@@ -50,6 +50,16 @@ data class InspectionStartData(
     val responsiblePerson: String
 )
 
+data class SummaryDraft(
+    val inspectionId: String,
+    val assessment: String,
+    val followUp: String,
+    val savedAssessment: String,
+    val savedFollowUp: String
+) {
+    val dirty: Boolean get() = assessment != savedAssessment || followUp != savedFollowUp
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ArgusViewModel @Inject constructor(
@@ -77,9 +87,84 @@ class ArgusViewModel @Inject constructor(
     val message = mutableMessage.asStateFlow()
     private val actionMutex = Mutex()
     private val unsavedAnswers = mutableSetOf<Triple<String, String, String>>()
+    private val mutableSummaryDraft = MutableStateFlow<SummaryDraft?>(null)
+    val summaryDraft = mutableSummaryDraft.asStateFlow()
+    private val mutableSummaryBusy = MutableStateFlow(false)
+    val summaryBusy = mutableSummaryBusy.asStateFlow()
+    private var selectionGeneration = 0
+
+    init {
+        selectedId.value?.let { loadSummary(it) }
+    }
 
     fun clearMessage() { mutableMessage.value = null }
-    fun select(id: String) { savedStateHandle["selectedInspectionId"] = id }
+    fun select(id: String) {
+        savedStateHandle["selectedInspectionId"] = id
+        loadSummary(id)
+    }
+
+    private fun loadSummary(id: String) {
+        val generation = ++selectionGeneration
+        mutableSummaryDraft.value = null
+        runAction {
+            val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
+            if (selectedId.value == id && selectionGeneration == generation) {
+                mutableSummaryDraft.value = SummaryDraft(
+                    id, current.overallAssessment, current.requiredFollowUp,
+                    current.overallAssessment, current.requiredFollowUp
+                )
+            }
+        }
+    }
+
+    fun editSummary(assessment: String? = null, followUp: String? = null) {
+        if (mutableSummaryBusy.value) return
+        val draft = mutableSummaryDraft.value ?: return
+        mutableSummaryDraft.value = draft.copy(
+            assessment = assessment ?: draft.assessment,
+            followUp = followUp ?: draft.followUp
+        )
+    }
+
+    private suspend fun persistSummary(draft: SummaryDraft) {
+        if (!draft.dirty) return
+        dao.saveSummaryDraft(
+            draft.inspectionId, draft.assessment, draft.followUp, draft.savedAssessment,
+            draft.savedFollowUp, Instant.now().toString()
+        )
+        if (mutableSummaryDraft.value == draft) {
+            mutableSummaryDraft.value = draft.copy(
+                savedAssessment = draft.assessment, savedFollowUp = draft.followUp
+            )
+        }
+    }
+
+    private fun summaryAction(block: suspend () -> Unit) {
+        if (mutableSummaryBusy.value) return
+        mutableSummaryBusy.value = true
+        runAction {
+            try { block() } finally { mutableSummaryBusy.value = false }
+        }
+    }
+
+    fun saveSummary() {
+        val id = selectedId.value ?: return
+        val generation = selectionGeneration
+        summaryAction {
+            val draft = mutableSummaryDraft.value
+            check(draft != null && draft.inspectionId == id && selectionGeneration == generation) {
+                "Der Entwurf ist nicht mehr ausgewählt."
+            }
+            persistSummary(draft)
+            if (selectedId.value == id && selectionGeneration == generation) {
+                mutableMessage.value = "Entwurf gespeichert."
+            }
+        }
+
+        fun discardSummary() {
+            if (!mutableSummaryBusy.value) selectedId.value?.let { loadSummary(it) }
+        }
+    }
     fun importZip(uri: Uri) = runAction { repository.importZip(uri); mutableMessage.value = "Paket importiert." }
     fun importDemo() = runAction { repository.importDemo(); mutableMessage.value = "Demo-Paket importiert." }
 
@@ -195,25 +280,37 @@ class ArgusViewModel @Inject constructor(
         }
     }
 
-    fun prepareCompletion(assessment: String, requiredFollowUp: String, onPrepared: (CompletionReview) -> Unit) {
+    fun prepareCompletion(onPrepared: (CompletionReview) -> Unit) {
         val id = selectedId.value ?: return
-        runAction {
-            require(assessment.isNotBlank()) { "Bitte eine Gesamtbewertung auswählen." }
+        val generation = selectionGeneration
+        summaryAction {
+            val draft = mutableSummaryDraft.value
+            check(draft != null && draft.inspectionId == id && selectionGeneration == generation) {
+                "Der Entwurf ist nicht mehr ausgewählt."
+            }
+            require(draft.assessment.isNotBlank()) { "Bitte eine Gesamtbewertung auswählen." }
             check(unsavedAnswers.none { it.first == id }) {
                 "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
             }
-            val review = dao.reviewCompletion(id, assessment, requiredFollowUp)
-            if (selectedId.value == id) onPrepared(review)
+            persistSummary(draft)
+            val review = dao.reviewCompletion(id, draft.assessment, draft.followUp)
+            if (selectedId.value == id && selectionGeneration == generation) onPrepared(review)
         }
     }
 
-    fun completeInspection(assessment: String, requiredFollowUp: String, review: CompletionReview) {
+    fun completeInspection(review: CompletionReview) {
         val id = selectedId.value ?: return
-        runAction {
+        val generation = selectionGeneration
+        summaryAction {
+            val draft = mutableSummaryDraft.value
+            check(selectionGeneration == generation && draft != null && draft.inspectionId == id &&
+                !draft.dirty && draft.assessment == review.assessment && draft.followUp == review.followUp) {
+                "Der Entwurf wurde geändert. Bitte den Abschluss erneut prüfen."
+            }
             check(unsavedAnswers.none { it.first == id }) {
                 "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
             }
-            dao.completeInspection(id, assessment, requiredFollowUp, Instant.now().toString(), review)
+            dao.completeInspection(id, draft.assessment, draft.followUp, Instant.now().toString(), review)
         }
     }
 

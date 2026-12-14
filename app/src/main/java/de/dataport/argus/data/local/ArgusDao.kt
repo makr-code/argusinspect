@@ -141,10 +141,32 @@ interface ArgusDao {
     @Query("UPDATE InspectionEntity SET status = 'completed', completedAt = :completedAt, lastModifiedAt = :completedAt, overallAssessment = :assessment, requiredFollowUp = :followUp, syncStatus = 'sync_pending' WHERE inspectionId = :id AND status != 'completed'")
     suspend fun updateCompletedInspection(id: String, assessment: String, followUp: String, completedAt: String): Int
 
+    @Query("""UPDATE InspectionEntity SET overallAssessment = :assessment, requiredFollowUp = :followUp,
+        status = 'in_progress', syncStatus = 'sync_pending', lastModifiedAt = :modifiedAt
+        WHERE inspectionId = :id AND status != 'completed'
+        AND overallAssessment = :expectedAssessment AND requiredFollowUp = :expectedFollowUp""")
+    suspend fun updateSummaryDraft(
+        id: String, assessment: String, followUp: String, expectedAssessment: String,
+        expectedFollowUp: String, modifiedAt: String
+    ): Int
+
+    @Transaction
+    suspend fun saveSummaryDraft(
+        id: String, assessment: String, followUp: String, expectedAssessment: String,
+        expectedFollowUp: String, modifiedAt: String
+    ) {
+        check(updateSummaryDraft(id, assessment, followUp, expectedAssessment, expectedFollowUp, modifiedAt) == 1) {
+            "Der Entwurf wurde geändert oder die Kontrolle abgeschlossen. Bitte die Kontrolle erneut öffnen."
+        }
+    }
+
     @Transaction
     suspend fun reviewCompletion(id: String, assessment: String, followUp: String): CompletionReview {
         val inspection = getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
         check(inspection.status != "completed") { "Die Kontrolle wurde bereits abgeschlossen." }
+        check(inspection.overallAssessment == assessment && inspection.requiredFollowUp == followUp) {
+            "Der Entwurf wurde geändert. Bitte die Kontrolle erneut öffnen."
+        }
         val pkg = getPackage(inspection.packageId, inspection.packageVersion)
             ?: error("Das Checklistenpaket wurde nicht gefunden.")
         val checklist = Json.decodeFromString<ChecklistPackage>(pkg.packageJson)

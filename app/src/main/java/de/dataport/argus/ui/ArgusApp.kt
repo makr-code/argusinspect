@@ -6,6 +6,7 @@ import android.app.TimePickerDialog
 import android.media.MediaRecorder
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -83,6 +84,8 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
     val progress by vm.progress.collectAsState()
     val media by vm.media.collectAsState()
     val message by vm.message.collectAsState()
+    val summaryDraft by vm.summaryDraft.collectAsState()
+    val summaryBusy by vm.summaryBusy.collectAsState()
     var pendingPackage by remember { mutableStateOf<ChecklistPackage?>(null) }
     var findingDialog by rememberSaveable { mutableStateOf(false) }
     var mediaQuestionTarget by rememberSaveable { mutableStateOf<String?>(null) }
@@ -98,8 +101,6 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
     var pendingVoiceMediaFileName by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingVoiceMediaInspectionId by rememberSaveable { mutableStateOf<String?>(null) }
     var completionReview by remember { mutableStateOf<CompletionReview?>(null) }
-    var assessment by rememberSaveable { mutableStateOf("") }
-    var followUp by rememberSaveable { mutableStateOf("") }
     var requestedInspectionId by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectionBeforeStart by rememberSaveable { mutableStateOf<String?>(null) }
     var waitingForStartedInspection by rememberSaveable { mutableStateOf(false) }
@@ -278,8 +279,6 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
         )
         pendingPackage?.let { pkg ->
             StartDialog(pkg.title, onDismiss = { pendingPackage = null }) { data ->
-                assessment = ""
-                followUp = ""
                 completionReview = null
                 inspectionBeforeStart = requestedInspectionId
                 waitingForStartedInspection = true
@@ -300,7 +299,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             text = { Text(review.warnings.joinToString("\n").ifBlank { "Die Kontrolle wird abgeschlossen." }) },
             confirmButton = {
                 TextButton(onClick = {
-                    vm.completeInspection(review.assessment, review.followUp, review)
+                    vm.completeInspection(review)
                     completionReview = null
                 }) { Text(if (review.warnings.isEmpty()) "Abschließen" else "Trotzdem abschließen") }
             },
@@ -352,8 +351,6 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                             waitingForStartedInspection = false
                             completionReview = null
                             vm.select(item.inspectionId)
-                            assessment = item.overallAssessment
-                            followUp = item.requiredFollowUp
                             nav.navigate("inspection")
                         }
                     }
@@ -461,11 +458,37 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                 }
             }
             composable("summary") {
+                var discardDialog by remember { mutableStateOf(false) }
+                val currentDraft = summaryDraft?.takeIf { it.inspectionId == visibleInspection?.inspectionId }
+                val hasUnsavedDraft = currentDraft?.dirty == true
+                fun leaveSummary() {
+                    if (summaryBusy) return
+                    if (hasUnsavedDraft) discardDialog = true else nav.popBackStack()
+                }
+                BackHandler(enabled = summaryBusy || hasUnsavedDraft) { leaveSummary() }
+                if (discardDialog) {
+                    AlertDialog(
+                        onDismissRequest = { discardDialog = false },
+                        title = { Text("Ungespeicherte Änderungen") },
+                        text = { Text("Änderungen verwerfen und zum zuletzt gespeicherten Entwurf zurückkehren?") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                discardDialog = false
+                                vm.discardSummary()
+                                nav.popBackStack()
+                            }) { Text("Verwerfen") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { discardDialog = false }) { Text("Weiter bearbeiten") }
+                        }
+                    )
+                }
                 Page("Kontrollabschluss") {
                     val activeInspection = visibleInspection
-                    if (activeInspection == null || !inspectionDataReady) {
+                    val draft = summaryDraft?.takeIf { it.inspectionId == activeInspection?.inspectionId }
+                    if (activeInspection == null || !inspectionDataReady || draft == null) {
                         Text("Kontrolle wird geladen …")
-                        TextButton(onClick = { nav.popBackStack() }) { Text("Zurück") }
+                        TextButton(onClick = { leaveSummary() }) { Text("Zurück") }
                     } else {
                     Text("Kontrollstatus: ${activeInspection.status}")
                     Text("Aktenzeichen: ${activeInspection.fileNumber}")
@@ -485,9 +508,27 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                     if (voiceRegistrationPending) {
                         Text("Sprachnotiz wird gespeichert …")
                     }
-                    OutlinedTextField(followUp, { followUp = it }, label = { Text("Nachkontrollbedarf / weitere Hinweise") }, readOnly = readOnly)
-                    if (readOnly) Text("Abschließende Gesamtbewertung: ${assessment.ifBlank { "nicht bewertet" }}")
-                    else ChoiceField("Abschließende Gesamtbewertung", overallAssessments, assessment) { assessment = it }
+                    OutlinedTextField(
+                        if (readOnly && !draft.dirty) activeInspection.requiredFollowUp else draft.followUp,
+                        { vm.editSummary(followUp = it) },
+                        label = { Text("Nachkontrollbedarf / weitere Hinweise") },
+                        readOnly = readOnly || summaryBusy
+                    )
+                    if (readOnly) {
+                        val displayedAssessment = if (draft.dirty) draft.assessment else activeInspection.overallAssessment
+                        Text("Abschließende Gesamtbewertung: ${displayedAssessment.ifBlank { "nicht bewertet" }}")
+                        if (draft.dirty) Text("Die Kontrolle ist abgeschlossen. Ungespeicherte Änderungen können nicht gespeichert werden.")
+                    }
+                    else {
+                        ChoiceField("Abschließende Gesamtbewertung", overallAssessments, draft.assessment, !summaryBusy) {
+                            vm.editSummary(assessment = it)
+                        }
+                        Text(if (draft.dirty) "Ungespeicherte Änderungen" else "Entwurf gespeichert")
+                        Text("Änderungen vor dem Verlassen als Entwurf speichern.")
+                        Button(enabled = draft.dirty && !summaryBusy, onClick = vm::saveSummary) {
+                            Text("Entwurf speichern")
+                        }
+                    }
                     Text("Synchronisationsstatus: ${activeInspection.syncStatus}")
                     if (readOnly) {
                         Text("Der Datenexport ist unverschlüsselt und kein importierbares Checklistenpaket.")
@@ -496,12 +537,12 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                         }
                     }
                     Button(
-                        enabled = !readOnly && assessment.isNotBlank() && !recordingVoice && !voiceRegistrationPending,
+                        enabled = !readOnly && draft.assessment.isNotBlank() && !summaryBusy && !recordingVoice && !voiceRegistrationPending,
                         onClick = {
-                            vm.prepareCompletion(assessment, followUp) { review -> completionReview = review }
+                            vm.prepareCompletion { review -> completionReview = review }
                         }
                     ) { Text("Kontrolle abschließen") }
-                    TextButton(onClick = { nav.popBackStack() }) { Text("Zurück") }
+                    TextButton(enabled = !summaryBusy, onClick = { leaveSummary() }) { Text("Zurück") }
                     }
                 }
             }
@@ -626,15 +667,17 @@ private fun FindingDialog(
 }
 
 @Composable
-private fun ChoiceField(label: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
+private fun ChoiceField(
+    label: String, options: List<String>, selected: String, enabled: Boolean = true, onSelect: (String) -> Unit
+) {
     var expanded by remember { mutableStateOf(false) }
     Column {
-        TextButton(onClick = { expanded = true }) {
+        TextButton(enabled = enabled, onClick = { expanded = true }) {
             Text(if (selected.isBlank()) "$label auswählen" else "$label: $selected")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
-                DropdownMenuItem(text = { Text(option) }, onClick = { onSelect(option); expanded = false })
+                DropdownMenuItem(text = { Text(option) }, enabled = enabled, onClick = { onSelect(option); expanded = false })
             }
         }
     }

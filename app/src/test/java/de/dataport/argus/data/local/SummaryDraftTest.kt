@@ -1,0 +1,109 @@
+package de.dataport.argus.data.local
+
+import java.lang.reflect.Proxy
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class SummaryDraftTest {
+    @Test
+    fun savesAndRestoresEmptyAndNonemptyDrafts() = runBlocking {
+        val dao = FakeDao()
+        dao.saveSummaryDraft("one", "Bewertung", "Nachkontrolle", "", "", "later")
+        assertEquals("Bewertung", dao.getInspection("one")?.overallAssessment)
+        assertEquals("Nachkontrolle", dao.getInspection("one")?.requiredFollowUp)
+        dao.saveSummaryDraft("one", "", "", "Bewertung", "Nachkontrolle", "latest")
+        assertEquals("", dao.getInspection("one")?.requiredFollowUp)
+    }
+
+    @Test
+    fun rejectsStaleAndCompletedDraftWrites() = runBlocking {
+        val dao = FakeDao()
+        dao.saveSummaryDraft("one", "new", "text", "", "", "later")
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { dao.saveSummaryDraft("one", "stale", "", "", "", "later") }
+        }
+        dao.current = dao.current.copy(status = "completed")
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { dao.saveSummaryDraft("one", "", "", "new", "text", "later") }
+        }
+        assertEquals("new", dao.current.overallAssessment)
+    }
+
+    @Test
+    fun draftChangesInvalidateReviewAndFailedSaveCannotBeReviewed() = runBlocking {
+        val dao = FakeDao()
+        dao.saveSummaryDraft("one", "first", "", "", "", "later")
+        val review = dao.reviewCompletion("one", "first", "")
+        dao.saveSummaryDraft("one", "second", "changed", "first", "", "latest")
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { dao.completeInspection("one", "first", "", "done", review) }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { dao.reviewCompletion("one", "unsaved", "") }
+        }
+        assertEquals("in_progress", dao.current.status)
+    }
+
+    private class FakeDao : ArgusDao by unsupportedDao() {
+        var current = InspectionEntity(
+            "one", "pkg", "1", "checklist", "1", "facility", "draft", "start",
+            null, "person", "device", "1", "draft", "start"
+        )
+
+        override suspend fun getInspection(id: String): InspectionEntity? =
+            current.takeIf { it.inspectionId == id }
+
+        override suspend fun updateSummaryDraft(
+            id: String, assessment: String, followUp: String, expectedAssessment: String,
+            expectedFollowUp: String, modifiedAt: String
+        ): Int {
+            if (id != current.inspectionId || current.status == "completed" ||
+                current.overallAssessment != expectedAssessment || current.requiredFollowUp != expectedFollowUp
+            ) return 0
+            current = current.copy(
+                overallAssessment = assessment, requiredFollowUp = followUp, status = "in_progress",
+                syncStatus = "sync_pending", lastModifiedAt = modifiedAt
+            )
+            return 1
+        }
+
+        override suspend fun saveSummaryDraft(
+            id: String, assessment: String, followUp: String, expectedAssessment: String,
+            expectedFollowUp: String, modifiedAt: String
+        ) = super<ArgusDao>.saveSummaryDraft(id, assessment, followUp, expectedAssessment, expectedFollowUp, modifiedAt)
+
+        override suspend fun getPackage(id: String, version: String) = ChecklistPackageEntity(
+            id, version, "Package", "start", """
+            {"packageId":"pkg","packageVersion":"1","title":"Package","facilityId":"facility",
+             "facilityName":"Facility","location":"","permitNumber":"","checklistId":"checklist",
+             "checklistVersion":"1","sections":[],"schemas":{},"uiDefinition":"",
+             "databaseContract":"","mediaContract":""}
+            """.trimIndent()
+        )
+
+        override suspend fun getResponses(id: String) = emptyList<InspectionResponseEntity>()
+        override suspend fun getMedia(id: String) = emptyList<MediaAttachmentEntity>()
+        override suspend fun getFindings(id: String) = emptyList<DynamicFindingEntity>()
+        override suspend fun getProgress(id: String) = emptyList<SectionProgressEntity>()
+
+        override suspend fun reviewCompletion(id: String, assessment: String, followUp: String) =
+            super<ArgusDao>.reviewCompletion(id, assessment, followUp)
+
+        override suspend fun completeInspection(
+            id: String, assessment: String, followUp: String, completedAt: String, review: CompletionReview
+        ) = super<ArgusDao>.completeInspection(id, assessment, followUp, completedAt, review)
+
+        override suspend fun updateCompletedInspection(
+            id: String, assessment: String, followUp: String, completedAt: String
+        ): Int {
+            current = current.copy(status = "completed")
+            return 1
+        }
+    }
+}
+
+private fun unsupportedDao(): ArgusDao = Proxy.newProxyInstance(
+    ArgusDao::class.java.classLoader, arrayOf(ArgusDao::class.java)
+) { _, method, _ -> error("Unexpected DAO call: ${method.name}") } as ArgusDao
