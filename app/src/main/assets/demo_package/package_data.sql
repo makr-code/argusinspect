@@ -24,7 +24,7 @@ INSERT INTO package_answers (question_id, field_id, value_json) VALUES ('b02_ver
 INSERT INTO package_answers (question_id, field_id, value_json) VALUES ('b03_registerauszug', 'answer', '"Erfüllt"');
 INSERT INTO package_answers (question_id, field_id, value_json) VALUES ('b03_registerauszug', 'finding', '"Ein aktueller Vereinsregisterauszug wurde vorgelegt. Die eingetragene Vertretungsregelung wurde mit der anwesenden Betreibervertretung abgeglichen."');
 INSERT INTO package_answers (question_id, field_id, value_json) VALUES ('b03_registerauszug', 'evidence', '"Vereinsregisterauszug vom 02.12.2026"');
-INSERT INTO package_answers (question_id, field_id, value_json) VALUES ('b03_registerauszug', 'related_history', '{"prior_inspection_id":"ARGUS_INS_2025_0011","prior_measure_id":"MEAS_2025_0011_003","follow_up_status":"erledigt"}');
+INSERT INTO package_answers (question_id, field_id, value_json) VALUES ('b03_registerauszug', 'related_history', '{"prior_inspection_id":"ARGUS_INS_2025_0011","prior_measure_id":"MEAS_2025_0011_003","measure_update_id":"MEASUPD_2026_0042_001","follow_up_status":"erledigt"}');
 INSERT INTO package_answers (question_id, field_id, value_json) VALUES ('c01_betriebstagebuch', 'answer', '"Abweichung"');
 INSERT INTO package_answers (question_id, field_id, value_json) VALUES ('c01_betriebstagebuch', 'finding', '"Einträge zu zwei Wartungsterminen fehlen im Betriebstagebuch."');
 INSERT INTO package_answers (question_id, field_id, value_json) VALUES ('c01_betriebstagebuch', 'operator_statement', '"Die Wartungsbelege werden nachgereicht."');

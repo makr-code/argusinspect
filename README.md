@@ -65,6 +65,11 @@ Das Manifest kann unter `structure.section_contexts` pro Abschnitt separat refer
 werden gegen die Checkliste validiert. Historische Feststellungen und Maßnahmen bleiben explizit
 `historical_only`; vorbereitete Prüfschwerpunkte erzeugen keine initialen Antworten. In der
 Oberfläche erscheinen sie als auffälliger, konfigurierbar einklappbarer Hinweis.
+Optional kann das Manifest unter `structure.measure_updates` eine Maßnahmenfortschreibungsdatei
+referenzieren. Fortschreibungen sind eigenständige Ereignisse mit stabiler ID; sie verändern weder
+die ursprüngliche Maßnahme noch ihren historischen Status. `verified_closed` benötigt einen Nachweis.
+Bei Paketverweisen (`package://...`) wird zusätzlich geprüft, dass die referenzierte Mediendatei im ZIP
+vorhanden ist. Die UI zeigt historischen und abgeleiteten aktuellen Status nebeneinander an.
 
 Das importierte ZIP wird unverändert und schreibgeschützt im privaten App-Speicher abgelegt. Sein
 SHA-256-Hash und Pfad werden in Room indiziert; die Room-Daten sind lediglich eine abgeleitete

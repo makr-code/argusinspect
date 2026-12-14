@@ -34,6 +34,7 @@ structure:
     - section_id: section_b
       history: context/section_b_history.yaml
       pre_assignment: context/section_b_pre_assignment.yaml
+  measure_updates: measure_updates.yaml
 
 presentation:
   ui_definition: ui_definition.yaml

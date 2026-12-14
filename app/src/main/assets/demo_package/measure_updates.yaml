@@ -1,0 +1,10 @@
+schema_version: "1.0"
+measure_updates:
+  - measure_update_id: MEASUPD_2026_0042_001
+    measure_id: MEAS_2025_0011_003
+    inspection_id: ARGUS_INS_2026_0042
+    update_type: VERIFIED_CLOSED
+    updated_at: "2026-12-14T10:20:00+01:00"
+    related_item_id: b03_registerauszug
+    evidence_reference: package://media/anlagenuebersicht.png
+    note: Aktueller Registerauszug vorgelegt und geprüft.

@@ -73,6 +73,7 @@ import de.dataport.argus.domain.model.SectionLayout
 import de.dataport.argus.domain.model.SectionSummaryField
 import de.dataport.argus.domain.model.inspectionJsonText
 import de.dataport.argus.domain.model.presentationPlan
+import de.dataport.argus.domain.model.resolvedMeasureStates
 import java.io.File
 import java.util.Calendar
 import java.util.UUID
@@ -498,7 +499,8 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                                         HistoricalNotice(
                                             section.id,
                                             sectionContext,
-                                            sectionPresentation
+                                            sectionPresentation,
+                                            activePackage
                                         )
                                     }
                                     section.questions.forEach { q ->
@@ -527,7 +529,8 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                                         HistoricalNotice(
                                             section.id,
                                             sectionContext,
-                                            sectionPresentation
+                                            sectionPresentation,
+                                            activePackage
                                         )
                                     }
                                     val warnings = sectionWarnings(
@@ -874,7 +877,8 @@ private fun PresentationSurface(
 private fun HistoricalNotice(
     sectionId: String,
     context: InspectionSectionContext,
-    presentation: ResolvedSectionPresentation
+    presentation: ResolvedSectionPresentation,
+    packageModel: ChecklistPackage
 ) {
     var expanded by remember(sectionId, context, presentation.historicalNoticeInitiallyExpanded) {
         mutableStateOf(presentation.historicalNoticeInitiallyExpanded)
@@ -904,11 +908,20 @@ private fun HistoricalNotice(
                         Text("Status damals: ${finding.statusAtLastInspection}")
                     }
                 }
-                context.history?.priorMeasures.orEmpty().forEach { measure ->
+                packageModel.resolvedMeasureStates(sectionId).forEach { state ->
+                    val update = state.update
                     Text(
-                        "Offene Maßnahme damals: ${measure.title}" +
-                            measure.dueDate.takeIf(String::isNotBlank)?.let { " · Frist: $it" }.orEmpty()
+                        "Maßnahme: ${state.measure.title} · Status damals: ${state.measure.statusAtExport}" +
+                            " · aktueller Verlauf: ${state.effectiveStatus}" +
+                            state.measure.dueDate.takeIf(String::isNotBlank)
+                                ?.let { " · ursprüngliche Frist: $it" }.orEmpty()
                     )
+                    if (update != null) {
+                        Text("Fortschreibung ${update.inspectionId}: ${update.note}")
+                        if (update.evidenceReference.isNotBlank()) {
+                            Text("Nachweis: ${update.evidenceReference}")
+                        }
+                    }
                 }
                 context.preAssignment?.instructions.orEmpty().forEach { instruction ->
                     Text("Prüfschwerpunkt: ${instruction.title}", style = MaterialTheme.typography.titleSmall)

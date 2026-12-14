@@ -213,7 +213,7 @@ class PackageParserTest {
 
             INSERT INTO package_answers (question_id, field_id, value_json) VALUES (
                 'q1', 'related_history',
-                '{"prior_inspection_id":"OLD","prior_measure_id":"MEAS_1","follow_up_status":"erledigt"}'
+                '{"prior_inspection_id":"OLD","prior_measure_id":"MEAS_1","follow_up_status":"offen"}'
             );
             """.trimIndent()
         parser.parse(
@@ -234,6 +234,48 @@ class PackageParserTest {
                     ),
                     "context/history.yaml" to history,
                     "context/pre_assignment.yaml" to assignment
+                )
+            )
+        }
+        val manifestWithUpdates = manifest.replace(
+            "package_data: package_data.sql",
+            "package_data: package_data.sql\n  measure_updates: measure_updates.yaml"
+        )
+        val measureUpdates = """
+            schema_version: "1.0"
+            measure_updates:
+              - measure_update_id: UPDATE_1
+                measure_id: MEAS_1
+                inspection_id: test
+                update_type: VERIFIED_CLOSED
+                updated_at: "2026-12-14T10:20:00+01:00"
+                related_item_id: q1
+                evidence_reference: DMS-REF-1
+        """.trimIndent()
+        val sqlWithMeasureUpdate = sqlWithRelatedHistory.replace(
+            "\"follow_up_status\":\"offen\"",
+            "\"measure_update_id\":\"UPDATE_1\",\"follow_up_status\":\"erledigt\""
+        )
+        parser.parse(
+            files + mapOf(
+                "manifest.yaml" to manifestWithUpdates,
+                "package_data.sql" to sqlWithMeasureUpdate,
+                "context/history.yaml" to history,
+                "context/pre_assignment.yaml" to assignment,
+                "measure_updates.yaml" to measureUpdates
+            )
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(
+                files + mapOf(
+                    "manifest.yaml" to manifestWithUpdates,
+                    "package_data.sql" to sqlWithRelatedHistory.replace(
+                        "\"follow_up_status\":\"offen\"",
+                        "\"measure_update_id\":\"UPDATE_1\",\"follow_up_status\":\"weiter offen\""
+                    ),
+                    "context/history.yaml" to history,
+                    "context/pre_assignment.yaml" to assignment,
+                    "measure_updates.yaml" to measureUpdates
                 )
             )
         }

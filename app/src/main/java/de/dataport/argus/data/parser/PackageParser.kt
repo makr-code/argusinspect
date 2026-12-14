@@ -3,6 +3,8 @@ package de.dataport.argus.data.parser
 import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.InspectionSectionContext
 import de.dataport.argus.domain.model.FieldSchema
+import de.dataport.argus.domain.model.MeasureUpdate
+import de.dataport.argus.domain.model.MeasureUpdateType
 import de.dataport.argus.domain.model.PackageAnswer
 import de.dataport.argus.domain.model.PackageMedia
 import de.dataport.argus.domain.model.Question
@@ -26,7 +28,8 @@ class PackageImportException(message: String) : Exception(message)
 
 class PackageParser @Inject constructor(
     private val presentationParser: PresentationParser = PresentationParser(),
-    private val sectionContextParser: SectionContextParser = SectionContextParser()
+    private val sectionContextParser: SectionContextParser = SectionContextParser(),
+    private val measureUpdateParser: MeasureUpdateParser = MeasureUpdateParser()
 ) {
     companion object {
         private const val MANIFEST_PATH = "manifest.yaml"
@@ -458,8 +461,12 @@ class PackageParser @Inject constructor(
                 }
                 document.sectionId to context
             }
+            val measureUpdates = layout.measureUpdates
+                ?.let { measureUpdateParser.parse(files.getValue(it)) }
+                .orEmpty()
             validateInspectionContexts(manifest, sectionContexts)
-            validateRelatedHistoryAnswers(sql, sections, sectionContexts)
+            validateRelatedHistoryAnswers(sql, sections, sectionContexts, measureUpdates)
+            validateMeasureUpdates(manifest, measureUpdates, sectionContexts, media)
             return ChecklistPackage(
                 packageId = sql.metadata.getValue("package_id"),
                 packageVersion = sql.metadata.getValue("package_version"),
@@ -473,6 +480,7 @@ class PackageParser @Inject constructor(
                 sections = sections,
                 schemas = schemas,
                 sectionContexts = sectionContexts,
+                measureUpdates = measureUpdates,
                 packageAnswers = sql.answers,
                 packagedMedia = media,
                 presentation = presentation,
@@ -504,11 +512,12 @@ class PackageParser @Inject constructor(
         val databaseContract: String,
         val mediaContract: String,
         val mediaDirectory: String,
-        val sectionDocuments: List<SectionDocumentLayout>
+        val sectionDocuments: List<SectionDocumentLayout>,
+        val measureUpdates: String?
     ) {
         fun referencedFiles() = listOf(
             checklistDefinition, formSchema, packageData, uiDefinition, databaseContract, mediaContract, MANIFEST_PATH
-        ) + sectionDocuments.flatMap { listOfNotNull(it.history, it.preAssignment) }
+        ) + sectionDocuments.flatMap { listOfNotNull(it.history, it.preAssignment) } + listOfNotNull(measureUpdates)
     }
 
     private data class SectionDocumentLayout(
@@ -548,7 +557,10 @@ class PackageParser @Inject constructor(
         val presentation = map("presentation")
         val storage = map("storage")
         val unknownStructure = structure.keys.filterNot {
-            it in setOf("checklist_definition", "form_schema", "package_data", "section_contexts")
+            it in setOf(
+                "checklist_definition", "form_schema", "package_data",
+                "section_contexts", "measure_updates"
+            )
         }
         if (unknownStructure.isNotEmpty()) {
             throw PackageImportException(
@@ -590,6 +602,14 @@ class PackageParser @Inject constructor(
         if (structure.containsKey("section_contexts") && sectionDocuments.isEmpty()) {
             throw PackageImportException("section_contexts darf nicht ausdrücklich leer sein.")
         }
+        val measureUpdates = if (structure.containsKey("measure_updates")) {
+            (structure["measure_updates"] as? String)
+                ?.takeIf(String::isNotBlank)
+                ?.also { validateArchivePath(it, false) }
+                ?: throw PackageImportException("measure_updates muss ein gültiger Dateipfad sein.")
+        } else {
+            null
+        }
         val sectionIds = sectionDocuments.map { it.sectionId }
         if (sectionIds.distinct().size != sectionIds.size) {
             throw PackageImportException("section_contexts enthält doppelte Abschnitt-IDs.")
@@ -604,7 +624,8 @@ class PackageParser @Inject constructor(
             databaseContract = storage.path("database_contract"),
             mediaContract = storage.path("media_contract"),
             mediaDirectory = mediaDirectory,
-            sectionDocuments = sectionDocuments
+            sectionDocuments = sectionDocuments,
+            measureUpdates = measureUpdates
         )
     }
 
@@ -730,7 +751,8 @@ class PackageParser @Inject constructor(
     private fun validateRelatedHistoryAnswers(
         sql: ParsedSql,
         sections: List<Section>,
-        contexts: Map<String, InspectionSectionContext>
+        contexts: Map<String, InspectionSectionContext>,
+        updates: List<MeasureUpdate>
     ) {
         sql.answers.filter { it.fieldId == "related_history" }.forEach { answer ->
             val section = sections.firstOrNull { candidate ->
@@ -742,7 +764,9 @@ class PackageParser @Inject constructor(
                 ?: throw PackageImportException(
                     "Historienbezug von '${answer.questionId}' muss ein JSON-Objekt sein."
                 )
-            val allowed = setOf("prior_inspection_id", "prior_measure_id", "follow_up_status")
+            val allowed = setOf(
+                "prior_inspection_id", "prior_measure_id", "measure_update_id", "follow_up_status"
+            )
             if (value.keys.any { it !in allowed }) {
                 throw PackageImportException(
                     "Historienbezug von '${answer.questionId}' enthält unbekannte Eigenschaften."
@@ -759,7 +783,10 @@ class PackageParser @Inject constructor(
             val inspectionId = required("prior_inspection_id")
             val measureId = required("prior_measure_id")
             val followUpStatus = required("follow_up_status")
-            if (followUpStatus !in setOf("offen", "fortgefuehrt", "erledigt")) {
+            if (followUpStatus !in setOf(
+                    "offen", "weiter offen", "fortgefuehrt", "wieder offen", "erledigt"
+                )
+            ) {
                 throw PackageImportException(
                     "Historienbezug von '${answer.questionId}' enthält einen unbekannten Status."
                 )
@@ -780,6 +807,101 @@ class PackageParser @Inject constructor(
                 throw PackageImportException(
                     "Historienbezug von '${answer.questionId}' verweist auf eine Maßnahme eines anderen Prüfpunkts."
                 )
+            }
+            val updateId = if (value.containsKey("measure_update_id")) {
+                (value["measure_update_id"] as? JsonPrimitive)
+                    ?.takeIf { it.isString }
+                    ?.contentOrNull
+                    ?.takeIf(String::isNotBlank)
+                    ?: throw PackageImportException(
+                        "Historienbezug von '${answer.questionId}' enthält eine ungültige Maßnahmenfortschreibungs-ID."
+                    )
+            } else {
+                null
+            }
+            if (updateId == null && updates.any { it.measureId == measureId }) {
+                throw PackageImportException(
+                    "Historienbezug von '${answer.questionId}' benötigt die zugehörige Maßnahmenfortschreibung."
+                )
+            }
+            if (updateId != null) {
+                val update = updates.firstOrNull { it.updateId == updateId }
+                    ?: throw PackageImportException(
+                        "Historienbezug von '${answer.questionId}' referenziert eine unbekannte Maßnahmenfortschreibung."
+                    )
+                if (update.measureId != measureId || update.relatedItemId != answer.questionId) {
+                    throw PackageImportException(
+                        "Historienbezug von '${answer.questionId}' gehört nicht zur referenzierten Fortschreibung."
+                    )
+                }
+                val expectedStatus = when (update.updateType) {
+                    MeasureUpdateType.VERIFIED_CLOSED -> "erledigt"
+                    MeasureUpdateType.VERIFIED_OPEN -> "weiter offen"
+                    MeasureUpdateType.CONTINUED -> "fortgefuehrt"
+                    MeasureUpdateType.REOPENED -> "wieder offen"
+                }
+                if (followUpStatus != expectedStatus) {
+                    throw PackageImportException(
+                        "Historienstatus von '${answer.questionId}' widerspricht der Maßnahmenfortschreibung."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun validateMeasureUpdates(
+        manifest: Map<*, *>,
+        updates: List<MeasureUpdate>,
+        contexts: Map<String, InspectionSectionContext>,
+        media: List<PackageMedia>
+    ) {
+        if (updates.isEmpty()) return
+        val inspection = manifest["inspection_package"] as? Map<*, *>
+            ?: throw PackageImportException(
+                "measure_updates benötigt eine gültige inspection_package-Identität."
+            )
+        val inspectionId = inspection["inspection_id"] as? String
+            ?: throw PackageImportException("inspection_package.inspection_id fehlt.")
+        val historyMeasureList = contexts.values.flatMap { it.history?.priorMeasures.orEmpty() }
+        val historyMeasures = historyMeasureList.associateBy { it.measureId }
+        if (historyMeasures.size != historyMeasureList.size) {
+            throw PackageImportException("Historische Maßnahmen-IDs sind paketweit nicht eindeutig.")
+        }
+        val updatedMeasures = mutableSetOf<String>()
+        updates.forEach { update ->
+            if (update.inspectionId != inspectionId) {
+                throw PackageImportException(
+                    "Maßnahmenfortschreibung '${update.updateId}' gehört nicht zu '$inspectionId'."
+                )
+            }
+            if (!updatedMeasures.add(update.measureId)) {
+                throw PackageImportException(
+                    "Maßnahme '${update.measureId}' wird in einem Paket mehrfach fortgeschrieben."
+                )
+            }
+            val measure = historyMeasures[update.measureId]
+                ?: throw PackageImportException(
+                    "Maßnahmenfortschreibung '${update.updateId}' referenziert eine unbekannte Maßnahme."
+                )
+            if (update.relatedItemId != measure.relatedItemId) {
+                throw PackageImportException(
+                    "Maßnahmenfortschreibung '${update.updateId}' verweist auf den falschen Prüfpunkt."
+                )
+            }
+            if (update.updateType == MeasureUpdateType.VERIFIED_CLOSED &&
+                update.evidenceReference.isBlank()
+            ) {
+                throw PackageImportException(
+                    "Erledigte Maßnahmenfortschreibung '${update.updateId}' benötigt einen Nachweis."
+                )
+            }
+            if (update.evidenceReference.startsWith("package://")) {
+                val archivePath = update.evidenceReference.removePrefix("package://")
+                if (media.none { it.archivePath == archivePath }) {
+                    throw PackageImportException(
+                        "Nachweis von Maßnahmenfortschreibung '${update.updateId}' fehlt im Paket."
+                    )
+                }
             }
         }
     }
