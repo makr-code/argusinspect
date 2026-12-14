@@ -39,7 +39,23 @@ class PackageParserTest {
                     response_schema: text
         """.trimIndent(),
         "form_schema.yaml" to "schemas:\n  text:\n    type: text",
-        "ui_definition.yaml" to "layout: card",
+        "ui_definition.yaml" to """
+            schema_version: "1.0"
+            inspection:
+              section_layout: accordion
+              section_default_expanded: false
+            sections:
+              defaults:
+                container: card
+              overrides: {}
+            questions:
+              defaults:
+                container: card
+                authority_data: collapsible
+                legal_references: collapsible
+                follow_up: inline_when_deviation
+              overrides: {}
+        """.trimIndent(),
         "database_contract.yaml" to "version: '1'",
         "media_contract.yaml" to "version: '1'",
         "package_data.sql" to """
@@ -73,6 +89,18 @@ class PackageParserTest {
     fun rejectsLegacyManifestWithoutDeclarativePaths() {
         assertThrows(PackageImportException::class.java) {
             parser.parse(files + ("manifest.yaml" to "format_version: '1'"))
+        }
+    }
+
+    @Test
+    fun rejectsPresentationOverridesForUnknownIds() {
+        val invalid = files.getValue("ui_definition.yaml")
+            .replace(
+                "overrides: {}",
+                "overrides:\n    missing_question:\n      priority: high"
+            )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("ui_definition.yaml" to invalid))
         }
     }
 
@@ -116,7 +144,7 @@ class PackageParserTest {
 
         assertEquals("test", parsed.packageId)
         assertEquals("evidence/photos/photo.jpg", parsed.packagedMedia.single().archivePath)
-        assertEquals("layout: card", parsed.uiDefinition)
+        assertEquals("1.0", parsed.presentation.schemaVersion)
     }
 
     @Test

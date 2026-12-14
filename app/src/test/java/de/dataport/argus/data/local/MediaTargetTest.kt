@@ -68,7 +68,7 @@ class MediaTargetTest {
              "facilityName":"Facility","location":"","permitNumber":"","checklistId":"checklist",
              "checklistVersion":"1","sections":[{"id":"section","title":"Section","questions":[
              {"id":"question-one","question":"Question","responseSchema":"answer"}]}],
-             "schemas":{},"uiDefinition":"","databaseContract":"","mediaContract":""}
+             "schemas":{},"presentation":{"schemaVersion":"1.0","inspection":{}},"databaseContract":"","mediaContract":""}
             """.trimIndent()
         )
 

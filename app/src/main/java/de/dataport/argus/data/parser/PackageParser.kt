@@ -20,7 +20,9 @@ import org.snakeyaml.engine.v2.api.LoadSettings
 
 class PackageImportException(message: String) : Exception(message)
 
-class PackageParser @Inject constructor() {
+class PackageParser @Inject constructor(
+    private val presentationParser: PresentationParser = PresentationParser()
+) {
     companion object {
         private const val MANIFEST_PATH = "manifest.yaml"
         private const val MAX_TEXT_FILE_SIZE = 2 * 1024 * 1024
@@ -318,10 +320,9 @@ class PackageParser @Inject constructor() {
             validateReferencedFiles(files.keys, layout)
             val definition = document(layout.checklistDefinition)
             val schema = document(layout.formSchema)
-            document(layout.uiDefinition)
             document(layout.databaseContract)
             document(layout.mediaContract)
-            val ui = files.getValue(layout.uiDefinition)
+            val presentation = presentationParser.parse(files.getValue(layout.uiDefinition))
             val databaseContract = files.getValue(layout.databaseContract)
             val mediaContract = files.getValue(layout.mediaContract)
             val sql = parseSql(files.getValue(layout.packageData))
@@ -410,6 +411,18 @@ class PackageParser @Inject constructor() {
             if (sql.answers.any { it.questionId !in questions }) {
                 throw PackageImportException("Die SQL-Datei enthält Antworten zu unbekannten Prüfpunkten.")
             }
+            val unknownSections = presentation.sectionOverrides.keys - sections.map { it.id }.toSet()
+            if (unknownSections.isNotEmpty()) {
+                throw PackageImportException(
+                    "Presentation-Overrides referenzieren unbekannte Abschnitte: ${unknownSections.sorted().joinToString()}"
+                )
+            }
+            val unknownQuestions = presentation.questionOverrides.keys - questions
+            if (unknownQuestions.isNotEmpty()) {
+                throw PackageImportException(
+                    "Presentation-Overrides referenzieren unbekannte Prüfpunkte: ${unknownQuestions.sorted().joinToString()}"
+                )
+            }
             return ChecklistPackage(
                 packageId = sql.metadata.getValue("package_id"),
                 packageVersion = sql.metadata.getValue("package_version"),
@@ -424,7 +437,7 @@ class PackageParser @Inject constructor() {
                 schemas = schemas,
                 packageAnswers = sql.answers,
                 packagedMedia = media,
-                uiDefinition = ui,
+                presentation = presentation,
                 databaseContract = databaseContract,
                 mediaContract = mediaContract
             )

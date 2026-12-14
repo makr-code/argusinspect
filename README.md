@@ -46,6 +46,13 @@ Dateiendung und Dateisignatur von Medien müssen zusammenpassen. Diese Prüfung 
 und garantiert nicht, dass die Inhalte ungefährlich sind. Importierte Medien liegen im privaten
 App-Speicher; ZIP-Pfade werden niemals direkt in das Dateisystem übernommen.
 
+Die in `presentation.ui_definition` referenzierte YAML-Datei ist ein strikt typisierter
+Präsentationsvertrag. Sie steuert Abschnittslayouts, Container, sichtbare Zusammenfassungen,
+einklappbare Behördendaten und Rechtsbezüge, Folgefelder, Medienaktionen sowie Badge und Priorität.
+Abschnitts- und Prüfpunkt-Overrides werden gegen die IDs der Checkliste validiert. Die Oberfläche
+übersetzt die YAML-Regeln in einen unveränderlichen Renderplan; fachliche Ergebnisse und
+Medienreferenzen werden nicht durch Präsentationsregeln verändert.
+
 Das importierte ZIP wird unverändert und schreibgeschützt im privaten App-Speicher abgelegt. Sein
 SHA-256-Hash und Pfad werden in Room indiziert; die Room-Daten sind lediglich eine abgeleitete
 Arbeitskopie. Paketversionen und die aus SQL geladenen Metadaten/Antwortwerte werden getrennt in Room

@@ -17,7 +17,9 @@ data class ChecklistPackage(
     val schemas: Map<String, FieldSchema>,
     val packageAnswers: List<PackageAnswer> = emptyList(),
     val packagedMedia: List<PackageMedia> = emptyList(),
-    val uiDefinition: String,
+    val presentation: PresentationDefinition = defaultPresentationDefinition(),
+    @Deprecated("Nur zur Deserialisierung bereits vorhandener Room-Arbeitskopien.")
+    val uiDefinition: String = "",
     val databaseContract: String,
     val mediaContract: String
 )

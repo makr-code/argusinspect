@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,9 +57,19 @@ import de.dataport.argus.data.local.InspectionResponseEntity
 import de.dataport.argus.data.local.MediaAttachmentEntity
 import de.dataport.argus.data.local.CompletionReview
 import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.domain.model.DisclosurePresentation
+import de.dataport.argus.domain.model.FollowUpPresentation
 import de.dataport.argus.domain.model.InspectionValidation
+import de.dataport.argus.domain.model.MediaActionPresentation
+import de.dataport.argus.domain.model.PresentationContainer
+import de.dataport.argus.domain.model.PresentationPriority
 import de.dataport.argus.domain.model.Question
+import de.dataport.argus.domain.model.QuestionBadge
+import de.dataport.argus.domain.model.ResolvedQuestionPresentation
+import de.dataport.argus.domain.model.SectionLayout
+import de.dataport.argus.domain.model.SectionSummaryField
 import de.dataport.argus.domain.model.inspectionJsonText
+import de.dataport.argus.domain.model.presentationPlan
 import java.io.File
 import java.util.Calendar
 import java.util.UUID
@@ -245,12 +256,20 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             }
         }
     }
-    val selectedPackage = visibleInspection?.let { current ->
-        packages.firstOrNull {
-            it.packageId == current.packageId && it.packageVersion == current.packageVersion
+    val selectedPackage = remember(
+        visibleInspection?.packageId,
+        visibleInspection?.packageVersion,
+        packages
+    ) {
+        visibleInspection?.let { current ->
+            packages.firstOrNull {
+                it.packageId == current.packageId && it.packageVersion == current.packageVersion
+            }?.let {
+                runCatching { Json.decodeFromString<ChecklistPackage>(it.packageJson) }.getOrNull()
+            }
         }
-            ?.let { runCatching { Json.decodeFromString<ChecklistPackage>(it.packageJson) }.getOrNull() }
     }
+    val presentationPlan = remember(selectedPackage) { selectedPackage?.presentationPlan() }
 
     fun capture(extension: String, target: MediaTarget) {
         if (captureFilePath != null) {
@@ -425,27 +444,56 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                     if (activeInspection == null || !inspectionDataReady) {
                         Text("Kontrolle wird geladen …")
                         TextButton(onClick = { nav.popBackStack() }) { Text("Zurück") }
+                    } else if (selectedPackage == null || presentationPlan == null) {
+                        Text("Das Kontrollpaket oder seine Präsentationsdefinition ist nicht verfügbar.")
+                        TextButton(onClick = { nav.popBackStack() }) { Text("Zurück") }
                     } else {
+                    val activePackage = selectedPackage
+                    val activePresentation = presentationPlan
                     Text("Aktenzeichen: ${activeInspection.fileNumber}")
                     Button(enabled = !readOnly, onClick = { findingDialog = true }) { Text("Feststellung hinzufügen") }
-                    selectedPackage?.sections?.forEach { section ->
-                        var expanded by remember(section.id) { mutableStateOf(false) }
+                    activePackage.sections.forEach { section ->
+                        val sectionPresentation = activePresentation.sections[section.id]
+                            ?: error("Für Abschnitt '${section.id}' fehlt die Präsentationsdefinition.")
+                        var expanded by remember(section.id, sectionPresentation.initiallyExpanded) {
+                            mutableStateOf(sectionPresentation.initiallyExpanded)
+                        }
                         val answered = section.questions.count { q -> responseValue(responses, q.id, "answer").isNotBlank() }
                         val sectionStatus = progress.firstOrNull { it.sectionId == section.id }?.status ?: "offen"
                         val sectionFindings = findings.filter { it.sectionId == section.id }
-                        Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        PresentationSurface(sectionPresentation.container) {
                             Column(Modifier.padding(12.dp)) {
-                                TextButton(onClick = { expanded = !expanded }) {
-                                    Text("${section.title} · $sectionStatus · $answered/${section.questions.size} · " +
-                                        "Abweichungen: ${section.questions.count { responseValue(responses, it.id, "answer") == "Abweichung" }} · " +
-                                        "Nicht prüfbar: ${section.questions.count { responseValue(responses, it.id, "answer") == "Nicht prüfbar" }} · " +
-                                        "Feststellungen: ${sectionFindings.size}")
+                                val summary = sectionSummary(
+                                    sectionPresentation.summaryFields,
+                                    sectionStatus,
+                                    answered,
+                                    section.questions.size,
+                                    section.questions.count {
+                                        responseValue(responses, it.id, "answer") == "Abweichung"
+                                    },
+                                    section.questions.count {
+                                        responseValue(responses, it.id, "answer") == "Nicht prüfbar"
+                                    },
+                                    sectionFindings.size
+                                )
+                                if (activePresentation.sectionLayout == SectionLayout.ACCORDION) {
+                                    TextButton(onClick = { expanded = !expanded }) {
+                                        Text(listOf(section.title, summary).filter(String::isNotBlank).joinToString(" · "))
+                                    }
+                                } else {
+                                    Text(
+                                        listOf(section.title, summary).filter(String::isNotBlank).joinToString(" · "),
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
                                 }
-                                if (expanded) {
+                                if (activePresentation.sectionLayout == SectionLayout.SEQUENTIAL || expanded) {
                                     section.questions.forEach { q ->
+                                        val questionPresentation = activePresentation.questions[q.id]
+                                            ?: error("Für Prüfpunkt '${q.id}' fehlt die Präsentationsdefinition.")
                                         QuestionCard(
-                                            q, selectedPackage.schemas[q.responseSchema]?.type.orEmpty(),
-                                            selectedPackage.schemas[q.responseSchema]?.options.orEmpty(),
+                                            q, activePackage.schemas[q.responseSchema]?.type.orEmpty(),
+                                            activePackage.schemas[q.responseSchema]?.options.orEmpty(),
+                                            questionPresentation,
                                             responses, media.filter { it.questionId == q.id },
                                             recording = recordingVoice && voiceTarget?.inspectionId == activeInspection.inspectionId && voiceTarget?.questionId == q.id,
                                             voiceEnabled = (!readOnly && !recordingVoice) ||
@@ -462,7 +510,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                                         section.questions,
                                         responses,
                                         media,
-                                        selectedPackage.schemas
+                                        activePackage.schemas
                                     )
                                     warnings.forEach { Text("• $it", color = MaterialTheme.colorScheme.error) }
                                     Button(
@@ -768,11 +816,63 @@ private fun sectionWarnings(
     return InspectionValidation.persistedSectionWarnings(questions, answerMap, questionIdsWithMedia, schemas)
 }
 
+private fun sectionSummary(
+    fields: List<SectionSummaryField>,
+    status: String,
+    answered: Int,
+    questionCount: Int,
+    deviations: Int,
+    notCheckable: Int,
+    findings: Int
+): String = fields.mapNotNull { field ->
+    when (field) {
+        SectionSummaryField.STATUS -> status
+        SectionSummaryField.PROGRESS -> "$answered/$questionCount"
+        SectionSummaryField.DEVIATIONS -> "Abweichungen: $deviations"
+        SectionSummaryField.NOT_CHECKABLE -> "Nicht prüfbar: $notCheckable"
+        SectionSummaryField.FINDINGS -> "Feststellungen: $findings"
+    }
+}.joinToString(" · ")
+
+@Composable
+private fun PresentationSurface(
+    container: PresentationContainer,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    if (container == PresentationContainer.CARD) {
+        Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), content = content)
+    } else {
+        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), content = content)
+    }
+}
+
+@Composable
+private fun DisclosureContent(
+    title: String,
+    presentation: DisclosurePresentation,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    when (presentation) {
+        DisclosurePresentation.HIDDEN -> Unit
+        DisclosurePresentation.COLLAPSIBLE -> {
+            TextButton(onClick = onToggle) { Text(title) }
+            if (expanded) content()
+        }
+        DisclosurePresentation.EXPANDED -> {
+            Text(title, style = MaterialTheme.typography.labelLarge)
+            content()
+        }
+    }
+}
+
 @Composable
 private fun QuestionCard(
     question: Question,
     type: String,
     options: List<String>,
+    presentation: ResolvedQuestionPresentation,
     responses: List<InspectionResponseEntity>,
     media: List<MediaAttachmentEntity>,
     recording: Boolean,
@@ -786,8 +886,12 @@ private fun QuestionCard(
 ) {
     val saved = responseValue(responses, question.id, "answer")
     var value by remember(question.id, saved) { mutableStateOf(saved) }
-    var showAuthority by remember { mutableStateOf(false) }
-    var showLegal by remember { mutableStateOf(false) }
+    var showAuthority by remember(question.id, presentation.authorityData) {
+        mutableStateOf(presentation.authorityData == DisclosurePresentation.EXPANDED)
+    }
+    var showLegal by remember(question.id, presentation.legalReferences) {
+        mutableStateOf(presentation.legalReferences == DisclosurePresentation.EXPANDED)
+    }
     val checked = responseValue(responses, question.id, "answer") == "true"
     val selectedOptions = responseList(responses, question.id, "answer")
     val savedFreeText = responseValue(responses, question.id, "free_text")
@@ -808,16 +912,34 @@ private fun QuestionCard(
         }
     }
 
-    Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    PresentationSurface(presentation.container) {
         Column(Modifier.padding(12.dp)) {
             Text(question.question, style = MaterialTheme.typography.titleMedium)
-            if (question.authorityData.isNotBlank()) {
-                TextButton(onClick = { showAuthority = !showAuthority }) { Text("Vorhandene Daten der Behörde") }
-                if (showAuthority) Text(question.authorityData)
+            if (presentation.badge == QuestionBadge.FOLLOW_UP) {
+                Text("Nachkontrolle", color = MaterialTheme.colorScheme.primary)
             }
-            if (question.legalReferences.isNotEmpty()) {
-                TextButton(onClick = { showLegal = !showLegal }) { Text("Rechtsbezug / Aktenfundstelle") }
-                if (showLegal) question.legalReferences.forEach { Text(it) }
+            if (presentation.priority == PresentationPriority.HIGH) {
+                Text("Priorität: hoch", color = MaterialTheme.colorScheme.error)
+            }
+            if (question.authorityData.isNotBlank() &&
+                presentation.authorityData != DisclosurePresentation.HIDDEN
+            ) {
+                DisclosureContent(
+                    "Vorhandene Daten der Behörde",
+                    presentation.authorityData,
+                    showAuthority,
+                    { showAuthority = !showAuthority }
+                ) { Text(question.authorityData) }
+            }
+            if (question.legalReferences.isNotEmpty() &&
+                presentation.legalReferences != DisclosurePresentation.HIDDEN
+            ) {
+                DisclosureContent(
+                    "Rechtsbezug / Aktenfundstelle",
+                    presentation.legalReferences,
+                    showLegal,
+                    { showLegal = !showLegal }
+                ) { question.legalReferences.forEach { Text(it) } }
             }
             when (type) {
                 "radio" -> options.forEach { option ->
@@ -896,6 +1018,7 @@ private fun QuestionCard(
             }
             MediaActions(
                 onPhoto, onVideo, onVoice, onDocument,
+                actions = presentation.mediaActions,
                 recording = recording,
                 enabled = !readOnly,
                 voiceEnabled = voiceEnabled
@@ -912,7 +1035,13 @@ private fun QuestionCard(
                 Text("Freitext speichern")
             }
             media.forEach { Text("Anlage: ${it.fileName} · ${it.mediaType}") }
-            if (value in listOf("Abweichung", "Nicht prüfbar")) {
+            val showFollowUp = when (presentation.followUp) {
+                FollowUpPresentation.HIDDEN -> false
+                FollowUpPresentation.INLINE -> true
+                FollowUpPresentation.INLINE_WHEN_DEVIATION ->
+                    value in listOf("Abweichung", "Nicht prüfbar")
+            }
+            if (showFollowUp) {
                 listOf(
                     "finding" to "Tatsächliche Feststellung",
                     "operator_statement" to "Betreiberangabe",
@@ -952,21 +1081,32 @@ private fun MediaActions(
     onVideo: () -> Unit,
     onVoice: () -> Unit,
     onDocument: () -> Unit,
+    actions: Set<MediaActionPresentation>,
     recording: Boolean = false,
     enabled: Boolean = true,
     voiceEnabled: Boolean = enabled || recording
 ) {
     Column {
-        Text("Medien und Dateien")
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(enabled = enabled, onClick = onPhoto) { Text("Foto") }
-            TextButton(enabled = enabled, onClick = onVideo) { Text("Video") }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(enabled = voiceEnabled, onClick = onVoice) {
-                Text(if (recording) "Aufnahme stoppen" else "Sprachnotiz")
+        if (actions.isNotEmpty()) {
+            Text("Medien und Dateien")
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (MediaActionPresentation.PHOTO in actions) {
+                    TextButton(enabled = enabled, onClick = onPhoto) { Text("Foto") }
+                }
+                if (MediaActionPresentation.VIDEO in actions) {
+                    TextButton(enabled = enabled, onClick = onVideo) { Text("Video") }
+                }
             }
-            TextButton(enabled = enabled, onClick = onDocument) { Text("Datei") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (MediaActionPresentation.VOICE in actions) {
+                    TextButton(enabled = voiceEnabled, onClick = onVoice) {
+                        Text(if (recording) "Aufnahme stoppen" else "Sprachnotiz")
+                    }
+                }
+                if (MediaActionPresentation.DOCUMENT in actions) {
+                    TextButton(enabled = enabled, onClick = onDocument) { Text("Datei") }
+                }
+            }
         }
     }
 }

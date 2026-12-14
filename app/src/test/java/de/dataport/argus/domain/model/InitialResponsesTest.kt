@@ -25,7 +25,10 @@ class InitialResponsesTest {
                 PackageAnswer("question", "finding", "null"),
                 PackageAnswer("unknown", "answer", "\"Nein\"")
             ),
-            uiDefinition = "{}",
+            presentation = PresentationDefinition(
+                schemaVersion = "1.0",
+                inspection = InspectionPresentationDefinition()
+            ),
             databaseContract = "{}",
             mediaContract = "{}"
         )

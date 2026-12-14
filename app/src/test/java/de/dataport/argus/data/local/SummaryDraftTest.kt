@@ -78,7 +78,7 @@ class SummaryDraftTest {
             id, version, "Package", "start", """
             {"packageId":"pkg","packageVersion":"1","title":"Package","facilityId":"facility",
              "facilityName":"Facility","location":"","permitNumber":"","checklistId":"checklist",
-             "checklistVersion":"1","sections":[],"schemas":{},"uiDefinition":"",
+             "checklistVersion":"1","sections":[],"schemas":{},"presentation":{"schemaVersion":"1.0","inspection":{}},
              "databaseContract":"","mediaContract":""}
             """.trimIndent()
         )
