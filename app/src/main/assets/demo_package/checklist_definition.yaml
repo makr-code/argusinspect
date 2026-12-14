@@ -1,5 +1,5 @@
-checklist_id: demo_checklist
-checklist_version: "1.0"
+checklist_id: motocross_treuenbrietzen_2026_0042
+checklist_version: "1.0.0"
 sections:
   - id: section_a
     title: "A: Administrative Angaben zur Kontrolle"
@@ -26,6 +26,13 @@ sections:
       - id: b02_verantwortliche_person
         question: "Ist eine verantwortliche Person für den Anlagenbetrieb benannt?"
         authority_data: "Betriebsverantwortliche Person laut Betreiberangaben"
+        response_schema: compliance_status
+        required: true
+      - id: b03_registerauszug
+        question: "Liegt ein aktueller Vereinsregisterauszug vor?"
+        authority_data: "Vertretungsregelung und Betreibervertretung abgleichen"
+        legal_reference:
+          - "Genehmigungsbescheid und Betreiberunterlagen"
         response_schema: compliance_status
         required: true
   - id: section_c
@@ -62,5 +69,5 @@ sections:
         question: "Welche Unterlagen wurden vor Ort eingesehen?"
         response_schema: short_text
       - id: d02_fotohinweis
-        question: "Welche Bildnachweise gehören zur Beispieldokumentation?"
+        question: "Welche Bildnachweise gehören zur Inspektionsdokumentation?"
         response_schema: media_reference

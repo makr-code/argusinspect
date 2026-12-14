@@ -1,0 +1,154 @@
+schema_version: "1.0"
+inspection:
+  inspection_id: ARGUS_INS_2026_0042
+  package_id: ARGUS_INS_2026_0042
+  package_version: "1.0"
+  facility_id: motocross_treuenbrietzen
+  status: completed
+  started_at: "2026-12-14T09:15:00+01:00"
+  completed_at: "2026-12-14T15:00:00+01:00"
+  created_by: user-123
+  device_id: demo-device
+  app_version: "1.0"
+  file_number: AZ-2026-042
+  reason: Regelkontrolle mit Schwerpunkt Lagerung und Dokumentation
+  overall_assessment: unauffaellig
+  required_follow_up: ""
+responses:
+  - section_id: section_a
+    group_id: ""
+    question_id: a01_aktenzeichen
+    field_id: answer
+    value_json: '"AZ-2026-042"'
+    created_at: "2026-12-14T09:15:00+01:00"
+    updated_at: "2026-12-14T09:15:00+01:00"
+  - section_id: section_a
+    group_id: ""
+    question_id: a02_kontrollanlass
+    field_id: answer
+    value_json: '"Regelkontrolle mit Schwerpunkt Lagerung und Dokumentation"'
+    created_at: "2026-12-14T09:16:00+01:00"
+    updated_at: "2026-12-14T09:16:00+01:00"
+  - section_id: section_b
+    group_id: ""
+    question_id: b01_betreiber_identitaet
+    field_id: answer
+    value_json: '"Erfüllt"'
+    created_at: "2026-12-14T09:30:00+01:00"
+    updated_at: "2026-12-14T09:30:00+01:00"
+  - section_id: section_b
+    group_id: ""
+    question_id: b02_verantwortliche_person
+    field_id: answer
+    value_json: '"Erfüllt"'
+    created_at: "2026-12-14T09:31:00+01:00"
+    updated_at: "2026-12-14T09:31:00+01:00"
+  - section_id: section_b
+    group_id: ""
+    question_id: b03_registerauszug
+    field_id: answer
+    value_json: '"Erfüllt"'
+    created_at: "2026-12-14T10:16:00+01:00"
+    updated_at: "2026-12-14T10:16:00+01:00"
+  - section_id: section_b
+    group_id: ""
+    question_id: b03_registerauszug
+    field_id: evidence
+    value_json: '"Vereinsregisterauszug vom 02.12.2026"'
+    created_at: "2026-12-14T10:16:00+01:00"
+    updated_at: "2026-12-14T10:16:00+01:00"
+  - section_id: section_b
+    group_id: ""
+    question_id: b03_registerauszug
+    field_id: finding
+    value_json: '"Ein aktueller Vereinsregisterauszug wurde vorgelegt. Die eingetragene Vertretungsregelung wurde mit der anwesenden Betreibervertretung abgeglichen."'
+    created_at: "2026-12-14T10:16:00+01:00"
+    updated_at: "2026-12-14T10:16:00+01:00"
+  - section_id: section_c
+    group_id: ""
+    question_id: c01_betriebstagebuch
+    field_id: answer
+    value_json: '"Abweichung"'
+    created_at: "2026-12-14T11:00:00+01:00"
+    updated_at: "2026-12-14T11:00:00+01:00"
+  - section_id: section_c
+    group_id: ""
+    question_id: c01_betriebstagebuch
+    field_id: finding
+    value_json: '"Einträge zu zwei Wartungsterminen fehlen im Betriebstagebuch."'
+    created_at: "2026-12-14T11:00:00+01:00"
+    updated_at: "2026-12-14T11:00:00+01:00"
+  - section_id: section_c
+    group_id: ""
+    question_id: c01_betriebstagebuch
+    field_id: operator_statement
+    value_json: '"Die Wartungsbelege werden nachgereicht."'
+    created_at: "2026-12-14T11:00:00+01:00"
+    updated_at: "2026-12-14T11:00:00+01:00"
+  - section_id: section_c
+    group_id: ""
+    question_id: c01_betriebstagebuch
+    field_id: evidence
+    value_json: '"Betriebstagebuch, Seiten 14–16"'
+    created_at: "2026-12-14T11:00:00+01:00"
+    updated_at: "2026-12-14T11:00:00+01:00"
+  - section_id: section_c
+    group_id: ""
+    question_id: c02_lagerung
+    field_id: answer
+    value_json: '"Nicht prüfbar"'
+    created_at: "2026-12-14T11:10:00+01:00"
+    updated_at: "2026-12-14T11:10:00+01:00"
+  - section_id: section_c
+    group_id: ""
+    question_id: c02_lagerung
+    field_id: reason
+    value_json: '"Der Lagerbereich war am Kontrolltag nicht zugänglich."'
+    created_at: "2026-12-14T11:10:00+01:00"
+    updated_at: "2026-12-14T11:10:00+01:00"
+  - section_id: section_c
+    group_id: ""
+    question_id: c03_wartung
+    field_id: answer
+    value_json: '"Erfüllt"'
+    created_at: "2026-12-14T11:20:00+01:00"
+    updated_at: "2026-12-14T11:20:00+01:00"
+  - section_id: section_c
+    group_id: ""
+    question_id: c04_pruefumfang
+    field_id: answer
+    value_json: '["Immissionsschutz","Abfall"]'
+    created_at: "2026-12-14T11:21:00+01:00"
+    updated_at: "2026-12-14T11:21:00+01:00"
+  - section_id: section_d
+    group_id: ""
+    question_id: d01_nachweise
+    field_id: answer
+    value_json: '"Betriebstagebuch, Wartungsnachweise und Stoffverzeichnis"'
+    created_at: "2026-12-14T11:30:00+01:00"
+    updated_at: "2026-12-14T11:30:00+01:00"
+  - section_id: section_d
+    group_id: ""
+    question_id: d02_fotohinweis
+    field_id: answer
+    value_json: '"Fotos anlagenuebersicht.png und bedienfeld.png"'
+    created_at: "2026-12-14T11:31:00+01:00"
+    updated_at: "2026-12-14T11:31:00+01:00"
+  - section_id: section_b
+    group_id: ""
+    question_id: b03_registerauszug
+    field_id: related_history
+    value_json: '{"prior_inspection_id":"ARGUS_INS_2025_0011","prior_measure_id":"MEAS_2025_0011_003","measure_update_id":"MEASUPD_2026_0042_001","follow_up_status":"erledigt"}'
+    created_at: "2026-12-14T10:16:00+01:00"
+    updated_at: "2026-12-14T10:16:00+01:00"
+findings: []
+section_progress:
+  - section_id: section_a
+    status: bearbeitet
+  - section_id: section_b
+    status: bearbeitet
+  - section_id: section_c
+    status: bearbeitet
+  - section_id: section_d
+    status: bearbeitet
+media: []

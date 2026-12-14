@@ -1,1 +1,47 @@
-format_version: "1"
+format_version: "2"
+
+inspection_package:
+  inspection_id: ARGUS_INS_2026_0042
+  facility_id: motocross_treuenbrietzen
+  title: Vor-Ort-Überwachung Motocrossanlage Treuenbrietzen
+  status: completed
+  inspection:
+    inspection_date: "2026-12-14"
+    inspection_type: Routinekontrolle
+    legal_basis:
+      - "§ 52 BImSchG"
+  checklist_reference:
+    checklist_id: motocross_treuenbrietzen_2026_0042
+    checklist_version: "1.0.0"
+  lifecycle:
+    created_at: "2026-12-14T12:58:13+01:00"
+    completed_at: "2026-12-14T15:00:00+01:00"
+    archived_at: null
+  history:
+    predecessor_inspection_id: ARGUS_INS_2025_0011
+    considered_inspection_ids:
+      - ARGUS_INS_2025_0011
+  source_packages:
+    - inspection_id: ARGUS_INS_2025_0011
+      purpose: Historische Auswertung und Vorbereitung
+      import_mode: reference_only
+
+structure:
+  checklist_definition: checklist_definition.yaml
+  form_schema: form_schema.yaml
+  package_data: package_data.sql
+  section_contexts:
+    - section_id: section_b
+      history: context/section_b_history.yaml
+      pre_assignment: context/section_b_pre_assignment.yaml
+  measure_updates: measure_updates.yaml
+
+presentation:
+  ui_definition: ui_definition.yaml
+
+storage:
+  database_contract: database_contract.yaml
+  media_contract: media_contract.yaml
+  media_directory: media
+  inspection_results: inspection_results.yaml
+  integrity_manifest: integrity.yaml

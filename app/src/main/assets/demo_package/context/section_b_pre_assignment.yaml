@@ -1,0 +1,17 @@
+schema_version: "1.0"
+pre_assignment:
+  section_id: section_b
+  inspection_id: ARGUS_INS_2026_0042
+  created_at: "2026-12-14T12:58:13+01:00"
+  instructions:
+    - priority: high
+      related_item_id: b03_registerauszug
+      title: Nachverfolgung Vereinsregisterauszug
+      instruction: Prüfe, ob ein aktueller Vereinsregisterauszug vorliegt und ob die eingetragene Vertretungsregelung mit den benannten Personen übereinstimmt.
+      historical_reference:
+        source_inspection_id: ARGUS_INS_2025_0011
+        source_measure_id: MEAS_2025_0011_003
+      expected_evidence:
+        - Aktueller Vereinsregisterauszug
+        - gegebenenfalls Satzung oder Vollmacht
+      note: Die historische Feststellung darf nicht als aktuelle Tatsache übernommen werden. Der Sachverhalt ist erneut vor Ort festzustellen.

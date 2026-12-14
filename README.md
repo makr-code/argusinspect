@@ -19,9 +19,10 @@ Mindestens Android 8.0 (API 26) ist erforderlich.
 
 ## Aufbau
 
-- `data/parser`: ZIP- und YAML-Import; Paketmetadaten und optionale Antwortwerte kommen aus
-  `package_data.sql`. Die SQL-Datei wird nicht ausgeführt: Der Importer akzeptiert nur ein eng
-  definiertes Schema und festgelegte `INSERT`-Anweisungen.
+- `data/parser`: ZIP-Import nach einem YAML-definierten Paketvertrag. Paketmetadaten und optionale
+  Antwortwerte kommen aus der im Manifest referenzierten `package_data`-Datei. Die SQL-Datei wird
+  nicht ausgeführt: Der Importer akzeptiert nur ein eng definiertes Schema und festgelegte
+  `INSERT`-Anweisungen.
 - `domain/model`: Paket-, Abschnitts-, Frage- und Formularmodelle; die Fachinhalte liegen im Paket.
 - `data/local`: Room-Entities und DAO für Pakete, Kontrollen, Antworten, Feststellungen,
   Abschnittsstatus und Medienmetadaten.
@@ -30,17 +31,52 @@ Mindestens Android 8.0 (API 26) ist erforderlich.
 - `app/src/main/assets/demo_package`: importierbares Beispielpaket mit vorausgefüllten Prüfergebnissen,
   Abweichungsdetails und synthetischen Anlagenfotos zum direkten Ausprobieren.
 
-Ein ZIP enthält die sechs YAML-Dateien, `package_data.sql` und optional Dateien direkt unter
-`media/`. Zugelassen sind JPEG, PNG, WebP, HEIC, MP4, MOV, M4A, MP3, WAV, OGG, PDF, TXT und CSV. Andere Dateitypen,
-Unterordner, absolute/relative Pfade, doppelte Dateien und zu große Einträge werden abgewiesen.
-Ein leerer `media/`-Ordnereintrag ist zulässig. Alle sechs YAML-Dateien müssen YAML-Objekte
-enthalten; Auswahlschemas benötigen eindeutige, nichtleere Antwortoptionen.
-Doppelte YAML-Schlüssel und doppelte SQL-Antwortschlüssel werden abgewiesen.
-Dateiendung und Dateisignatur müssen zusammenpassen. Diese Prüfung ist kein Virenscanner und
-garantiert nicht, dass die Inhalte ungefährlich sind. Importierte Medien liegen im privaten
-App-Speicher; die ZIP-Datei wird nicht in beliebige Pfade entpackt.
+`manifest.yaml` ist der Einstiegspunkt des transportablen Paketcontainers. Ab Format `2` referenziert
+das Manifest unter `structure`, `presentation` und `storage` sämtliche Vertragsdateien sowie den
+Medien-Ablagepfad. Die App legt deren Namen und Ordner daher nicht selbst fest. Es wird ausschließlich
+Format `2` akzeptiert; Pakete ohne deklarative Manifestpfade werden abgewiesen.
 
-Paketversionen und die aus SQL geladenen Metadaten/Antwortwerte werden getrennt in Room gespeichert.
+Das mitgelieferte v2-Demo-Dataset ist die abgeschlossene Beispielkontrolle
+`ARGUS_INS_2026_0042` der Motocrossanlage Treuenbrietzen. Es enthält eine separate, referenzierte
+Historie aus `ARGUS_INS_2025_0011`, einen Vorbereitungsauftrag für `b03_registerauszug` und ein neues
+2026-Ergebnis, das nur die aktuelle Inspektionsakte befüllt. Die historische Maßnahme bleibt im
+Demo unverändert mit ihrem damaligen Status `open`; der 2026-Nachweis ist kein Überschreiben der
+2025-Akte.
+
+Zugelassen sind JPEG, PNG, WebP, HEIC, MP4, MOV, M4A, MP3, WAV, OGG, PDF, TXT und CSV. Die YAML-Dateien
+können in beliebigen sicheren Unterordnern liegen. Nicht referenzierte Dateien müssen sich innerhalb
+des im Manifest angegebenen Medienpfads befinden. Absolute oder traversierende Pfade, doppelte
+Dateien, unzulässige Dateitypen und zu große Einträge werden abgewiesen. Alle Vertrags-YAML-Dateien
+müssen YAML-Objekte enthalten; Auswahlschemas benötigen eindeutige, nichtleere Antwortoptionen.
+Doppelte YAML-Schlüssel und doppelte SQL-Antwortschlüssel werden abgewiesen.
+Dateiendung und Dateisignatur von Medien müssen zusammenpassen. Diese Prüfung ist kein Virenscanner
+und garantiert nicht, dass die Inhalte ungefährlich sind. Importierte Medien liegen im privaten
+App-Speicher; ZIP-Pfade werden niemals direkt in das Dateisystem übernommen.
+
+Die in `presentation.ui_definition` referenzierte YAML-Datei ist ein strikt typisierter
+Präsentationsvertrag. Sie steuert Abschnittslayouts, Container, sichtbare Zusammenfassungen,
+einklappbare Behördendaten und Rechtsbezüge, Folgefelder, Medienaktionen sowie Badge und Priorität.
+Abschnitts- und Prüfpunkt-Overrides werden gegen die IDs der Checkliste validiert. Die Oberfläche
+übersetzt die YAML-Regeln in einen unveränderlichen Renderplan; fachliche Ergebnisse und
+Medienreferenzen werden nicht durch Präsentationsregeln verändert.
+
+Das Manifest kann unter `structure.section_contexts` pro Abschnitt separat referenzierte
+`history`- und `pre_assignment`-YAML-Dateien definieren. Ihre Abschnitts- und Prüfpunkte-IDs
+werden gegen die Checkliste validiert. Historische Feststellungen und Maßnahmen bleiben explizit
+`historical_only`; vorbereitete Prüfschwerpunkte erzeugen keine initialen Antworten. In der
+Oberfläche erscheinen sie als auffälliger, konfigurierbar einklappbarer Hinweis.
+Optional kann das Manifest unter `structure.measure_updates` eine Maßnahmenfortschreibungsdatei
+referenzieren. Fortschreibungen sind eigenständige Ereignisse mit stabiler ID; sie verändern weder
+die ursprüngliche Maßnahme noch ihren historischen Status. `verified_closed` benötigt einen Nachweis.
+Bei Paketverweisen (`package://...`) wird zusätzlich geprüft, dass die referenzierte Mediendatei im ZIP
+vorhanden ist. Die UI zeigt historischen und abgeleiteten aktuellen Status nebeneinander an.
+
+Das importierte ZIP wird unverändert und schreibgeschützt im privaten App-Speicher abgelegt. Sein
+SHA-256-Hash und Pfad werden in Room indiziert; die Room-Daten sind lediglich eine abgeleitete
+Arbeitskopie. Paketversionen und die aus SQL geladenen Metadaten/Antwortwerte werden getrennt in Room
+gespeichert.
+Beim Upgrade vorhandene Room-Pakete ohne Original-ZIP werden nicht mehr als importierbare Pakete
+angeboten und müssen über ihr originales ZIP erneut importiert werden.
 SQL wird als Datenquelle mit einer festen Grammatik eingelesen und niemals an SQLite übergeben.
 Nichtleere Antwortwerte aus der SQL-Datei werden beim Start einer Kontrolle als initiale Antworten
 übernommen. Kontrollantworten, Feststellungen, Fortschritt und Medienreferenzen werden lokal

@@ -1,0 +1,24 @@
+schema_version: "1.0"
+history:
+  section_id: section_b
+  generated_at: "2026-12-14T12:58:13+01:00"
+  source_inspections:
+    - inspection_id: ARGUS_INS_2025_0011
+      inspection_date: "2025-06-18"
+      inspection_type: Routinekontrolle
+  prior_findings:
+    - source_inspection_id: ARGUS_INS_2025_0011
+      related_item_id: b03_registerauszug
+      source_result_reference: ARGUS_INS_2025_0011/B_BETR/results.yaml#b03_registerauszug
+      finding_summary: Ein aktueller Vereinsregisterauszug wurde während der Kontrolle nicht vorgelegt.
+      operator_statement_summary: Der Betreiber kündigte eine Nachreichung an.
+      historical_only: true
+      status_at_last_inspection: open
+  prior_measures:
+    - measure_id: MEAS_2025_0011_003
+      source_inspection_id: ARGUS_INS_2025_0011
+      related_item_id: b03_registerauszug
+      title: Aktuellen Vereinsregisterauszug nachreichen
+      status_at_export: open
+      due_date: "2025-07-31"
+      responsible_party: Treuenbrietzener Krähenberg e. V.

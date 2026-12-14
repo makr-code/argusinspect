@@ -12,7 +12,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         InspectionResponseEntity::class, DynamicFindingEntity::class, MediaAttachmentEntity::class,
         SectionProgressEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class ArgusDatabase : RoomDatabase() {
@@ -29,6 +29,12 @@ abstract class ArgusDatabase : RoomDatabase() {
                 )
                 db.execSQL("ALTER TABLE InspectionEntity ADD COLUMN overallAssessment TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE InspectionEntity ADD COLUMN requiredFollowUp TEXT NOT NULL DEFAULT ''")
+            }
+        }
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE ChecklistPackageEntity ADD COLUMN archivePath TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE ChecklistPackageEntity ADD COLUMN archiveSha256 TEXT NOT NULL DEFAULT ''")
             }
         }
     }

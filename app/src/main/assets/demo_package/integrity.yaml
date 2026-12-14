@@ -1,0 +1,28 @@
+schema_version: "1.0"
+files:
+  - path: checklist_definition.yaml
+    sha256: 3b430bc23568567846ca6acbceadd5b37e0035dc29b9b3446c93c2349c41d5c2
+  - path: context/section_b_history.yaml
+    sha256: 61847cd1e48251772b526992a48cd5a4daa09cd523089cbe8245caaa58a1d4fb
+  - path: context/section_b_pre_assignment.yaml
+    sha256: d629b6a8a20d96222fea80081042b1af70ba3c7eb39d205641a1d3a7d751cdd0
+  - path: database_contract.yaml
+    sha256: 87755b5727786d2876eedd3c344773ff4b14e29d8e8e907365042ca533bb53d0
+  - path: form_schema.yaml
+    sha256: adaabee3989a09228d218ff46c398c676defd8f969f401062d7969be7263107e
+  - path: inspection_results.yaml
+    sha256: cf2cdebd8e79bf89124f66789b76028efd2bbaed09a1e52dadab5343b8b85f4c
+  - path: manifest.yaml
+    sha256: d857ab10084c2d9f501a839de8a1c4a1898057000ded5dff6839dcdb2f35840c
+  - path: measure_updates.yaml
+    sha256: 199fcdb91fb7d0b1f189148e4c6e6647cf8251b0d5cbb2a185aea8f0ae53b473
+  - path: media/anlagenuebersicht.png
+    sha256: 80bb16f22a391d859bc8eabef7fd1ea2de237a65792aacb021ca4397d091cbe9
+  - path: media/bedienfeld.png
+    sha256: 7b69094371f68d89450ae843517982a81902dc3cd9e644691a4d7dfaacb70982
+  - path: media_contract.yaml
+    sha256: e2da2cd55f8955c7a496cc352b999f97071a66c38034699087ffe86cc7bd1a00
+  - path: package_data.sql
+    sha256: 43a5ffa48a641f7ce6891d633eefeef19b0a4877563adc44d8cb6106843df6ba
+  - path: ui_definition.yaml
+    sha256: c2eb81ee107d9484b65357de5c2c6887c92563d9a79db8d455aba797092f8db1

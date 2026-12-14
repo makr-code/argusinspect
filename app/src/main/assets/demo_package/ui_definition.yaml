@@ -1,2 +1,38 @@
-layout: accordion
-question_layout: card
+schema_version: "1.0"
+inspection:
+  section_layout: accordion
+  section_default_expanded: false
+sections:
+  defaults:
+    container: card
+    summary_fields:
+      - status
+      - progress
+      - deviations
+      - not_checkable
+      - findings
+    historical_notice_placement: before_questions
+    historical_notice_collapsible: true
+    historical_notice_initially_expanded: false
+  overrides:
+    section_b:
+      initially_expanded: true
+questions:
+  defaults:
+    container: card
+    authority_data: collapsible
+    legal_references: collapsible
+    follow_up: inline_when_deviation
+    media_actions:
+      - photo
+      - video
+      - document
+      - voice
+    badge: none
+    priority: normal
+  overrides:
+    b01_betreiber_identitaet:
+      priority: high
+    b03_registerauszug:
+      badge: follow_up
+      priority: high

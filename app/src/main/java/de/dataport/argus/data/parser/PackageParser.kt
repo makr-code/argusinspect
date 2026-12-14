@@ -1,36 +1,45 @@
 package de.dataport.argus.data.parser
 
 import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.domain.model.InspectionSectionContext
 import de.dataport.argus.domain.model.FieldSchema
+import de.dataport.argus.domain.model.MeasureUpdate
+import de.dataport.argus.domain.model.MeasureUpdateType
+import de.dataport.argus.domain.model.InspectionResults
 import de.dataport.argus.domain.model.PackageAnswer
 import de.dataport.argus.domain.model.PackageMedia
 import de.dataport.argus.domain.model.Question
 import de.dataport.argus.domain.model.Section
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import org.snakeyaml.engine.v2.api.Load
 import org.snakeyaml.engine.v2.api.LoadSettings
 
 class PackageImportException(message: String) : Exception(message)
 
-class PackageParser @Inject constructor() {
+class PackageParser @Inject constructor(
+    private val presentationParser: PresentationParser = PresentationParser(),
+    private val sectionContextParser: SectionContextParser = SectionContextParser(),
+    private val measureUpdateParser: MeasureUpdateParser = MeasureUpdateParser(),
+    private val inspectionResultParser: InspectionResultParser = InspectionResultParser()
+) {
     companion object {
-        val requiredFiles = setOf(
-            "manifest.yaml", "checklist_definition.yaml", "form_schema.yaml",
-            "ui_definition.yaml", "database_contract.yaml", "media_contract.yaml", "package_data.sql"
-        )
+        private const val MANIFEST_PATH = "manifest.yaml"
         private const val MAX_TEXT_FILE_SIZE = 2 * 1024 * 1024
         private const val MAX_MEDIA_FILE_SIZE = 50 * 1024 * 1024
         private const val MAX_ARCHIVE_SIZE = 200 * 1024 * 1024
-        private const val MAX_ENTRIES = 100
+        private const val MAX_ENTRIES = 1000
         private val allowedMedia = mapOf(
             "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "png" to "image/png",
             "webp" to "image/webp", "heic" to "image/heic",
@@ -48,89 +57,135 @@ class PackageParser @Inject constructor() {
         val files = mutableMapOf<String, String>()
         val media = mutableListOf<PackageMedia>()
         val createdMediaFiles = mutableListOf<File>()
+        val stagingDirectory = File.createTempFile("argus-package-", ".staging").let {
+            check(it.delete()) { "Das temporäre Paketverzeichnis kann nicht vorbereitet werden." }
+            check(it.mkdir()) { "Das temporäre Paketverzeichnis kann nicht erstellt werden." }
+            it
+        }
+        val stagedEntries = mutableMapOf<String, File>()
         var archiveSize = 0L
-        var mediaDirectoryEntrySeen = false
+        val seenDirectories = mutableSetOf<String>()
         try {
             ZipInputStream(input).use { zip ->
                 var count = 0
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     if (++count > MAX_ENTRIES) throw PackageImportException("Das ZIP enthält zu viele Einträge.")
+                    validateArchivePath(entry.name, entry.isDirectory)
                     if (entry.isDirectory) {
-                        if (entry.name != "media/" || mediaDirectoryEntrySeen) {
-                            throw PackageImportException("Der Ordner im ZIP ist nicht zulässig.")
-                        }
+                        if (!seenDirectories.add(entry.name)) throw PackageImportException("Ein ZIP-Ordner ist mehrfach vorhanden.")
                         if (zip.read() != -1) throw PackageImportException("Der Medieneintrag muss leer sein.")
-                        mediaDirectoryEntrySeen = true
                         zip.closeEntry()
                         continue
                     }
-                    val isMedia = entry.name.startsWith("media/")
-                    if (!isMedia && entry.name !in requiredFiles) {
-                        throw PackageImportException("Das ZIP enthält einen unbekannten Eintrag.")
+                    if (entry.name in stagedEntries) {
+                        throw PackageImportException("Eine Paketdatei ist mehrfach vorhanden.")
                     }
-                    if (isMedia) {
-                        val fileName = entry.name.removePrefix("media/")
-                        if (!fileName.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}")) ||
-                            fileName.contains("..") || '/' in fileName || '\\' in fileName
-                        ) {
-                            throw PackageImportException("Der Medienpfad im ZIP ist ungültig.")
-                        }
-                        if (media.any { it.fileName.equals(fileName, ignoreCase = true) }) {
-                            throw PackageImportException("Eine Mediendatei ist mehrfach vorhanden.")
-                        }
-                        val extension = fileName.substringAfterLast('.', "").lowercase()
-                        val mediaType = allowedMedia[extension]
-                            ?: throw PackageImportException("Das Medienformat .$extension ist nicht zugelassen.")
-                        val target = mediaDirectory?.let { directory ->
-                            if (!directory.exists() && !directory.mkdirs()) {
-                                throw PackageImportException("Der Medienordner kann nicht erstellt werden.")
-                            }
-                            if (!directory.isDirectory) {
-                                throw PackageImportException("Der Medienordner ist ungültig.")
-                            }
-                            var candidate: File
-                            do {
-                                candidate = File(directory, "${UUID.randomUUID()}.$extension")
-                            } while (!candidate.createNewFile())
-                            createdMediaFiles += candidate
-                            candidate
-                        }
-                        val isText = extension == "txt" || extension == "csv"
-                        val copied = copyEntry(
-                            zip,
-                            target,
-                            MAX_MEDIA_FILE_SIZE,
-                            MAX_ARCHIVE_SIZE - archiveSize,
-                            isText
-                        )
-                        if (copied.size == 0) throw PackageImportException("Leere Mediendateien sind nicht zulässig.")
-                        val size = copied.size
-                        archiveSize += size
-                        if (archiveSize > MAX_ARCHIVE_SIZE) throw PackageImportException("Das entpackte Paket ist zu groß.")
-                        if (!isSafeMedia(extension, copied.header)) {
-                            target?.delete()
-                            throw PackageImportException("Der Dateiinhalt stimmt nicht mit dem Medienformat überein.")
-                        }
-                        media += PackageMedia(fileName, mediaType, target?.absolutePath.orEmpty())
-                    } else {
-                        if (entry.name in files) throw PackageImportException("Eine Paketdatei ist mehrfach vorhanden.")
-                        val output = ByteArrayOutputStream()
-                        val buffer = ByteArray(8192)
-                        while (true) {
-                            val read = zip.read(buffer)
-                            if (read == -1) break
-                            if (output.size() + read > MAX_TEXT_FILE_SIZE) {
-                                throw PackageImportException("Eine Paketdatei ist zu groß.")
-                            }
-                            archiveSize += read
-                            if (archiveSize > MAX_ARCHIVE_SIZE) throw PackageImportException("Das entpackte Paket ist zu groß.")
-                            output.write(buffer, 0, read)
-                        }
-                        files[entry.name] = decodeUtf8(output.toByteArray())
-                    }
+                    val staged = File(stagingDirectory, UUID.randomUUID().toString())
+                    check(staged.createNewFile()) { "Die Paketdatei kann nicht zwischengespeichert werden." }
+                    val copied = copyEntry(
+                        zip,
+                        staged,
+                        MAX_MEDIA_FILE_SIZE,
+                        MAX_ARCHIVE_SIZE - archiveSize
+                    )
+                    if (copied.size == 0) throw PackageImportException("Leere Paketdateien sind nicht zulässig.")
+                    archiveSize += copied.size
+                    stagedEntries[entry.name] = staged
                     zip.closeEntry()
                 }
+            }
+
+            val manifestFile = stagedEntries[MANIFEST_PATH]
+                ?: throw PackageImportException("Das Paketmanifest '$MANIFEST_PATH' fehlt.")
+            if (manifestFile.length() > MAX_TEXT_FILE_SIZE) {
+                throw PackageImportException("Eine Paketdatei ist zu groß.")
+            }
+            val manifest = parseYamlDocument(decodeUtf8(manifestFile.readBytes()), MANIFEST_PATH)
+            val layout = resolveLayout(manifest)
+            val referencedFiles = layout.referencedFiles()
+            val missing = referencedFiles - stagedEntries.keys
+            if (missing.isNotEmpty()) {
+                throw PackageImportException("Pflichtdateien fehlen: ${missing.sorted().joinToString()}")
+            }
+            val nonReferenced = stagedEntries - referencedFiles
+            val invalidPath = nonReferenced.keys.firstOrNull {
+                !it.startsWith(layout.mediaDirectory + "/")
+            }
+            if (invalidPath != null) {
+                throw PackageImportException(
+                    "Der nicht referenzierte ZIP-Eintrag '$invalidPath' liegt außerhalb des Medien-Ablagepfads."
+                )
+            }
+
+            referencedFiles.forEach { path ->
+                val staged = stagedEntries.getValue(path)
+                if (staged.length() > MAX_TEXT_FILE_SIZE) {
+                    throw PackageImportException("Eine Paketdatei ist zu groß.")
+                }
+                files[path] = decodeUtf8(staged.readBytes())
+            }
+            layout.integrityManifest?.let { path ->
+                validateIntegrityManifest(files.getValue(path), stagedEntries.filterKeys { it != path })
+            }
+            nonReferenced.keys.sorted().forEach { path ->
+                val extension = path.substringAfterLast('.', "").lowercase()
+                val mediaType = allowedMedia[extension]
+                    ?: throw PackageImportException("Das Medienformat .$extension ist nicht zugelassen.")
+                val staged = stagedEntries.getValue(path)
+                val header = staged.inputStream().use { stream ->
+                    ByteArray(16).let { bytes ->
+                        val count = stream.read(bytes)
+                        bytes.copyOf(maxOf(count, 0))
+                    }
+                }
+                if (!isSafeMedia(extension, header)) {
+                    throw PackageImportException("Der Dateiinhalt stimmt nicht mit dem Medienformat überein.")
+                }
+                if (extension == "txt" || extension == "csv") {
+                    val validator = Utf8TextValidator()
+                    staged.inputStream().use { stream ->
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            validator.accept(buffer, read)
+                        }
+                    }
+                    validator.finish()
+                }
+                val target = mediaDirectory?.let { directory ->
+                    if (!directory.exists() && !directory.mkdirs()) {
+                        throw PackageImportException("Der Medienordner kann nicht erstellt werden.")
+                    }
+                    if (!directory.isDirectory) {
+                        throw PackageImportException("Der Medienordner ist ungültig.")
+                    }
+                    var candidate: File
+                    do {
+                        candidate = File(directory, "${UUID.randomUUID()}.$extension")
+                    } while (!candidate.createNewFile())
+                    createdMediaFiles += candidate
+                    staged.copyTo(candidate, overwrite = true)
+                    candidate
+                }
+                media += PackageMedia(
+                    path.substringAfterLast('/'),
+                    mediaType,
+                    target?.absolutePath.orEmpty(),
+                    path,
+                    staged.inputStream().use { input ->
+                        val sha = MessageDigest.getInstance("SHA-256")
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            if (read == 0) error("Die Mediendatei kann nicht gelesen werden.")
+                            sha.update(buffer, 0, read)
+                        }
+                        sha.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    }
+                )
             }
             return parse(files, media)
         } catch (e: PackageImportException) {
@@ -139,6 +194,8 @@ class PackageParser @Inject constructor() {
         } catch (e: Exception) {
             createdMediaFiles.forEach { it.delete() }
             throw PackageImportException("Das ZIP-Paket ist beschädigt oder ungültig.")
+        } finally {
+            stagingDirectory.deleteRecursively()
         }
     }
 
@@ -272,17 +329,9 @@ class PackageParser @Inject constructor() {
     }
 
     fun parse(files: Map<String, String>, media: List<PackageMedia> = emptyList()): ChecklistPackage {
-        val missing = requiredFiles - files.keys
-        if (missing.isNotEmpty()) throw PackageImportException("Pflichtdateien fehlen: ${missing.sorted().joinToString()}")
         try {
-            val settings = LoadSettings.builder()
-                .setAllowDuplicateKeys(false)
-                .setMaxAliasesForCollections(0)
-                .setCodePointLimit(MAX_TEXT_FILE_SIZE)
-                .build()
             fun document(name: String): Map<*, *> =
-                Load(settings).loadFromString(files.getValue(name)) as? Map<*, *>
-                    ?: throw PackageImportException("$name muss ein YAML-Objekt enthalten.")
+                parseYamlDocument(files.getValue(name), name)
             fun Map<*, *>.required(key: String): String =
                 (this[key] as? String)?.takeIf { it.isNotBlank() }
                     ?: throw PackageImportException("Pflichtfeld '$key' fehlt oder ist ungültig.")
@@ -292,19 +341,26 @@ class PackageParser @Inject constructor() {
                     it as? Map<*, *> ?: throw PackageImportException("'$key' enthält einen ungültigen Eintrag.")
                 } ?: throw PackageImportException("Liste '$key' fehlt.")
 
-            val manifest = document("manifest.yaml")
-            if (manifest["format_version"]?.toString() != "1") {
-                throw PackageImportException("Die Paketformat-Version wird nicht unterstützt.")
+            val manifest = document(MANIFEST_PATH)
+            val layout = resolveLayout(manifest)
+            validateReferencedFiles(files.keys, layout)
+            val definition = document(layout.checklistDefinition)
+            val schema = document(layout.formSchema)
+            document(layout.databaseContract)
+            document(layout.mediaContract)
+            val presentation = presentationParser.parse(files.getValue(layout.uiDefinition))
+            val databaseContract = files.getValue(layout.databaseContract)
+            val mediaContract = files.getValue(layout.mediaContract)
+            val sql = parseSql(files.getValue(layout.packageData))
+            validateInspectionIdentity(manifest, sql)
+            val invalidMedia = media.firstOrNull {
+                !it.archivePath.startsWith(layout.mediaDirectory + "/")
             }
-            val definition = document("checklist_definition.yaml")
-            val schema = document("form_schema.yaml")
-            document("ui_definition.yaml")
-            document("database_contract.yaml")
-            document("media_contract.yaml")
-            val ui = files.getValue("ui_definition.yaml")
-            val databaseContract = files.getValue("database_contract.yaml")
-            val mediaContract = files.getValue("media_contract.yaml")
-            val sql = parseSql(files.getValue("package_data.sql"))
+            if (invalidMedia != null) {
+                throw PackageImportException(
+                    "Die Mediendatei '${invalidMedia.archivePath}' liegt außerhalb des definierten Ablagepfads."
+                )
+            }
             if (definition.required("checklist_id") != sql.metadata.getValue("checklist_id") ||
                 definition.required("checklist_version") != sql.metadata.getValue("checklist_version")
             ) {
@@ -382,6 +438,55 @@ class PackageParser @Inject constructor() {
             if (sql.answers.any { it.questionId !in questions }) {
                 throw PackageImportException("Die SQL-Datei enthält Antworten zu unbekannten Prüfpunkten.")
             }
+            val unknownSections = presentation.sectionOverrides.keys - sections.map { it.id }.toSet()
+            if (unknownSections.isNotEmpty()) {
+                throw PackageImportException(
+                    "Presentation-Overrides referenzieren unbekannte Abschnitte: ${unknownSections.sorted().joinToString()}"
+                )
+            }
+            val unknownQuestions = presentation.questionOverrides.keys - questions
+            if (unknownQuestions.isNotEmpty()) {
+                throw PackageImportException(
+                    "Presentation-Overrides referenzieren unbekannte Prüfpunkte: ${unknownQuestions.sorted().joinToString()}"
+                )
+            }
+            val sectionIds = sections.map { it.id }.toSet()
+            val unknownContextSections = layout.sectionDocuments.map { it.sectionId }.toSet() - sectionIds
+            if (unknownContextSections.isNotEmpty()) {
+                throw PackageImportException(
+                    "Manifest-Kontexte referenzieren unbekannte Abschnitte: ${unknownContextSections.sorted().joinToString()}"
+                )
+            }
+            val sectionContexts = layout.sectionDocuments.associate { document ->
+                val context = sectionContextParser.parse(
+                    sectionId = document.sectionId,
+                    history = document.history?.let(files::getValue),
+                    preAssignment = document.preAssignment?.let(files::getValue)
+                )
+                val section = sections.first { it.id == document.sectionId }
+                val itemIds = section.questions.map { it.id }.toSet()
+                val unknownItems = (
+                    context.history?.priorFindings.orEmpty().map { it.relatedItemId } +
+                        context.history?.priorMeasures.orEmpty().map { it.relatedItemId } +
+                        context.preAssignment?.instructions.orEmpty().map { it.relatedItemId }
+                    ).toSet() - itemIds
+                if (unknownItems.isNotEmpty()) {
+                    throw PackageImportException(
+                        "Abschnittskontext '${document.sectionId}' referenziert unbekannte Prüfpunkte: " +
+                            unknownItems.sorted().joinToString()
+                    )
+                }
+                document.sectionId to context
+            }
+            val measureUpdates = layout.measureUpdates
+                ?.let { measureUpdateParser.parse(files.getValue(it)) }
+                .orEmpty()
+            validateInspectionContexts(manifest, sectionContexts)
+            validateRelatedHistoryAnswers(sql, sections, sectionContexts, measureUpdates)
+            validateMeasureUpdates(manifest, measureUpdates, sectionContexts, media)
+            val inspectionResults = layout.inspectionResults
+                ?.let { inspectionResultParser.parse(files.getValue(it)) }
+            validateInspectionResults(manifest, inspectionResults, sections, media, sql)
             return ChecklistPackage(
                 packageId = sql.metadata.getValue("package_id"),
                 packageVersion = sql.metadata.getValue("package_version"),
@@ -394,9 +499,16 @@ class PackageParser @Inject constructor() {
                 checklistVersion = sql.metadata.getValue("checklist_version"),
                 sections = sections,
                 schemas = schemas,
+                sectionContexts = sectionContexts,
+                measureUpdates = measureUpdates,
                 packageAnswers = sql.answers,
+                inspectionResults = inspectionResults,
+                inspectionId = (manifest["inspection_package"] as? Map<*, *>)
+                    ?.get("inspection_id") as? String ?: "",
+                inspectionStatus = (manifest["inspection_package"] as? Map<*, *>)
+                    ?.get("status") as? String ?: "",
                 packagedMedia = media,
-                uiDefinition = ui,
+                presentation = presentation,
                 databaseContract = databaseContract,
                 mediaContract = mediaContract
             )
@@ -404,6 +516,607 @@ class PackageParser @Inject constructor() {
             throw e
         } catch (e: Exception) {
             throw PackageImportException("Das Paket enthält ungültige Daten oder YAML.")
+        }
+    }
+
+    private fun parseYamlDocument(content: String, name: String): Map<*, *> {
+        val settings = LoadSettings.builder()
+            .setAllowDuplicateKeys(false)
+            .setMaxAliasesForCollections(0)
+            .setCodePointLimit(MAX_TEXT_FILE_SIZE)
+            .build()
+        return Load(settings).loadFromString(content) as? Map<*, *>
+            ?: throw PackageImportException("$name muss ein YAML-Objekt enthalten.")
+    }
+
+    private data class PackageLayout(
+        val checklistDefinition: String,
+        val formSchema: String,
+        val packageData: String,
+        val uiDefinition: String,
+        val databaseContract: String,
+        val mediaContract: String,
+        val mediaDirectory: String,
+        val sectionDocuments: List<SectionDocumentLayout>,
+        val measureUpdates: String?,
+        val inspectionResults: String?,
+        val integrityManifest: String?
+    ) {
+        fun referencedFiles() = listOf(
+            checklistDefinition, formSchema, packageData, uiDefinition, databaseContract, mediaContract, MANIFEST_PATH
+        ) + sectionDocuments.flatMap { listOfNotNull(it.history, it.preAssignment) } +
+            listOfNotNull(measureUpdates, inspectionResults)
+            + listOfNotNull(integrityManifest)
+    }
+
+    private data class SectionDocumentLayout(
+        val sectionId: String,
+        val history: String?,
+        val preAssignment: String?
+    )
+
+    private fun resolveLayout(manifest: Map<*, *>): PackageLayout {
+        val unknownManifestFields = manifest.keys.filterNot {
+            it in setOf(
+                "format_version", "inspection_package", "structure", "presentation", "storage"
+            )
+        }
+        if (unknownManifestFields.isNotEmpty()) {
+            throw PackageImportException(
+                "Unbekannte Manifest-Eigenschaft: " +
+                    unknownManifestFields.map(Any?::toString).sorted().joinToString()
+            )
+        }
+        val version = manifest["format_version"]?.toString()
+            ?: throw PackageImportException("Die Paketformat-Version fehlt.")
+        if (version != "2") {
+            throw PackageImportException("Nur Paketformat-Version 2 wird unterstützt.")
+        }
+
+        fun map(name: String): Map<*, *> = manifest[name] as? Map<*, *>
+            ?: throw PackageImportException("Der YAML-Abschnitt '$name' fehlt.")
+        fun Map<*, *>.path(name: String): String {
+            val value = (this[name] as? String)?.takeIf(String::isNotBlank)
+                ?: throw PackageImportException("Pfad '$name' fehlt oder ist ungültig.")
+            validateArchivePath(value, false)
+            return value
+        }
+        fun Map<*, *>.optionalPath(name: String): String? {
+            if (!containsKey(name)) return null
+            return (this[name] as? String)
+                ?.takeIf(String::isNotBlank)
+                ?.also { validateArchivePath(it, false) }
+                ?: throw PackageImportException("Pfad '$name' fehlt oder ist ungültig.")
+        }
+
+        val structure = map("structure")
+        val presentation = map("presentation")
+        val storage = map("storage")
+        val unknownStorage = storage.keys.filterNot {
+            it in setOf(
+                "database_contract", "media_contract", "media_directory",
+                "inspection_results", "integrity_manifest"
+            )
+        }
+        if (unknownStorage.isNotEmpty()) {
+            throw PackageImportException(
+                "Unbekannte Storage-Eigenschaft: " +
+                    unknownStorage.map(Any?::toString).sorted().joinToString()
+            )
+        }
+        val unknownStructure = structure.keys.filterNot {
+            it in setOf(
+                "checklist_definition", "form_schema", "package_data",
+                "section_contexts", "measure_updates"
+            )
+        }
+        if (unknownStructure.isNotEmpty()) {
+            throw PackageImportException(
+                "Unbekannte Structure-Eigenschaft: ${unknownStructure.map(Any?::toString).sorted().joinToString()}"
+            )
+        }
+
+        val sectionDocuments = if (!structure.containsKey("section_contexts")) {
+            emptyList()
+        } else when (val rawContexts = structure["section_contexts"]) {
+            is List<*> -> rawContexts.map { raw ->
+                val context = raw as? Map<*, *>
+                    ?: throw PackageImportException("section_contexts enthält einen ungültigen Eintrag.")
+                val unknown = context.keys.filterNot {
+                    it in setOf("section_id", "history", "pre_assignment")
+                }
+                if (unknown.isNotEmpty()) {
+                    throw PackageImportException(
+                        "Unbekannte Abschnittskontext-Eigenschaft: ${unknown.joinToString()}"
+                    )
+                }
+                val sectionId = (context["section_id"] as? String)?.takeIf(String::isNotBlank)
+                    ?: throw PackageImportException("section_id fehlt in section_contexts.")
+                fun optionalPath(name: String): String? {
+                    if (!context.containsKey(name)) return null
+                    return (context[name] as? String)?.takeIf(String::isNotBlank)?.also {
+                        validateArchivePath(it, false)
+                    } ?: throw PackageImportException("Pfad '$name' für Abschnitt '$sectionId' ist ungültig.")
+                }
+                val history = optionalPath("history")
+                val preAssignment = optionalPath("pre_assignment")
+                if (history == null && preAssignment == null) {
+                    throw PackageImportException("Abschnittskontext '$sectionId' referenziert keine Datei.")
+                }
+                SectionDocumentLayout(sectionId, history, preAssignment)
+            }
+            else -> throw PackageImportException("section_contexts muss eine Liste sein.")
+        }
+        if (structure.containsKey("section_contexts") && sectionDocuments.isEmpty()) {
+            throw PackageImportException("section_contexts darf nicht ausdrücklich leer sein.")
+        }
+        val measureUpdates = if (structure.containsKey("measure_updates")) {
+            (structure["measure_updates"] as? String)
+                ?.takeIf(String::isNotBlank)
+                ?.also { validateArchivePath(it, false) }
+                ?: throw PackageImportException("measure_updates muss ein gültiger Dateipfad sein.")
+        } else {
+            null
+        }
+        val sectionIds = sectionDocuments.map { it.sectionId }
+        if (sectionIds.distinct().size != sectionIds.size) {
+            throw PackageImportException("section_contexts enthält doppelte Abschnitt-IDs.")
+        }
+        val mediaDirectory = storage.path("media_directory").removeSuffix("/")
+        if (mediaDirectory.isEmpty()) throw PackageImportException("Der Medien-Ablagepfad ist ungültig.")
+        val inspectionResults = storage.optionalPath("inspection_results")
+        val integrityManifest = storage.optionalPath("integrity_manifest")
+        return PackageLayout(
+            checklistDefinition = structure.path("checklist_definition"),
+            formSchema = structure.path("form_schema"),
+            packageData = structure.path("package_data"),
+            uiDefinition = presentation.path("ui_definition"),
+            databaseContract = storage.path("database_contract"),
+            mediaContract = storage.path("media_contract"),
+            mediaDirectory = mediaDirectory,
+            sectionDocuments = sectionDocuments,
+            measureUpdates = measureUpdates,
+            inspectionResults = inspectionResults,
+            integrityManifest = integrityManifest
+        )
+    }
+
+    private fun validateInspectionIdentity(manifest: Map<*, *>, sql: ParsedSql) {
+        val raw = manifest["inspection_package"] ?: return
+        val inspection = raw as? Map<*, *>
+            ?: throw PackageImportException("inspection_package muss ein YAML-Objekt sein.")
+        fun required(name: String): String = (inspection[name] as? String)
+            ?.takeIf(String::isNotBlank)
+            ?: throw PackageImportException("inspection_package.$name fehlt oder ist ungültig.")
+        if (required("inspection_id") != sql.metadata["package_id"] ||
+            required("facility_id") != sql.metadata["facility_id"] ||
+            required("title") != sql.metadata["title"]
+        ) {
+            throw PackageImportException("Die Inspektionsidentität in Manifest und Paketdaten stimmt nicht überein.")
+        }
+        val status = required("status")
+        if (status !in setOf("prepared", "in_progress", "completed", "sealed", "archived")) {
+            throw PackageImportException("Der Inspektionsstatus '$status' wird nicht unterstützt.")
+        }
+        val checklist = inspection["checklist_reference"] as? Map<*, *>
+            ?: throw PackageImportException("inspection_package.checklist_reference muss ein YAML-Objekt sein.")
+        if (checklist["checklist_id"] != sql.metadata["checklist_id"] ||
+            checklist["checklist_version"] != sql.metadata["checklist_version"]
+        ) {
+            throw PackageImportException("Die Checklistenidentität in Manifest und Paketdaten stimmt nicht überein.")
+        }
+    }
+
+    private fun validateInspectionResults(
+        manifest: Map<*, *>,
+        results: InspectionResults?,
+        sections: List<Section>,
+        media: List<PackageMedia>,
+        sql: ParsedSql
+    ) {
+        if (results == null) return
+        val inspection = manifest["inspection_package"] as? Map<*, *>
+            ?: throw PackageImportException("inspection_results benötigt inspection_package.")
+        if (results.inspection.inspectionId != inspection["inspection_id"] ||
+            results.inspection.facilityId != inspection["facility_id"] ||
+            results.inspection.packageId != inspection["inspection_id"] ||
+            results.inspection.status != inspection["status"] ||
+            results.inspection.packageVersion != sql.metadata["package_version"]
+        ) {
+            throw PackageImportException("inspection_results stimmt nicht mit dem Manifest überein.")
+        }
+        if (results.inspection.completedAt.isBlank()) {
+            throw PackageImportException("inspection_results benötigt completed_at.")
+        }
+        val sectionByQuestion = sections.flatMap { section ->
+            section.questions.map { it.id to section.id }
+        }.toMap()
+        val sectionIds = sections.map { it.id }.toSet()
+        if (results.responses.any {
+                sectionByQuestion[it.questionId] != it.sectionId
+            }
+        ) {
+            throw PackageImportException("inspection_results referenziert unbekannte Prüfpunkte oder Abschnitte.")
+        }
+        if (results.findings.any { it.sectionId != null && it.sectionId !in sectionIds }) {
+            throw PackageImportException("inspection_results referenziert unbekannte Feststellungsabschnitte.")
+        }
+        if (results.sectionProgress.any { it.sectionId !in sectionIds }) {
+            throw PackageImportException("inspection_results referenziert unbekannten Abschnittsfortschritt.")
+        }
+        val findingIds = results.findings.map { it.findingId }.toSet()
+        if (findingIds.size != results.findings.size) {
+            throw PackageImportException("inspection_results enthält doppelte Feststellungs-IDs.")
+        }
+        val responseIds = results.responses.map {
+            Triple(it.sectionId, it.questionId, it.fieldId)
+        }.toSet()
+        if (responseIds.size != results.responses.size) {
+            throw PackageImportException("inspection_results enthält doppelte Antworten.")
+        }
+        val progressIds = results.sectionProgress.map { it.sectionId }.toSet()
+        if (progressIds.size != results.sectionProgress.size) {
+            throw PackageImportException("inspection_results enthält doppelten Abschnittsfortschritt.")
+        }
+        if (results.media.map { it.mediaId }.toSet().size != results.media.size) {
+            throw PackageImportException("inspection_results enthält doppelte Medien-IDs.")
+        }
+        if (results.inspection.status in setOf("completed", "sealed", "archived")) {
+            val resultAnswers = results.responses.associate {
+                it.questionId to it.fieldId to it.valueJson
+            }
+            val sqlAnswers = sql.answers.associate {
+                it.questionId to it.fieldId to it.valueJson
+            }
+            if (resultAnswers != sqlAnswers) {
+                throw PackageImportException(
+                    "Versiegelte inspection_results und package_data enthalten unterschiedliche Antworten."
+                )
+            }
+        }
+        results.media.forEach { item ->
+            val packaged = media.firstOrNull {
+                it.archivePath == item.archivePath && it.mediaType == item.mediaType
+            } ?: throw PackageImportException("inspection_results referenziert eine fehlende Mediendatei.")
+            if (packaged.checksum != item.checksum) {
+                throw PackageImportException("inspection_results enthält eine falsche Medien-Checksumme.")
+            }
+            val targets = listOfNotNull(item.questionId, item.findingId).size
+            if (targets != 1 ||
+                (item.questionId != null && item.questionId !in sectionByQuestion) ||
+                (item.findingId != null && item.findingId !in findingIds)
+            ) {
+                throw PackageImportException("inspection_results enthält ein ungültiges Medienziel.")
+            }
+        }
+    }
+
+    private fun validateIntegrityManifest(content: String, entries: Map<String, File>) {
+        val root = parseYamlDocument(content, "integrity")
+        if (root.keys.any { it !in setOf("schema_version", "files") }) {
+            throw PackageImportException("Integrity enthält unbekannte Eigenschaften.")
+        }
+        if (root["schema_version"]?.toString() != "1.0") {
+            throw PackageImportException("Die Integrity-Schema-Version wird nicht unterstützt.")
+        }
+        val files = root["files"] as? List<*>
+            ?: throw PackageImportException("integrity.files muss eine Liste sein.")
+        val checksums = files.associate { raw ->
+            val item = raw as? Map<*, *>
+                ?: throw PackageImportException("integrity.files enthält einen ungültigen Eintrag.")
+            if (item.keys.any { it !in setOf("path", "sha256") }) {
+                throw PackageImportException("Integrity-Eintrag enthält unbekannte Eigenschaften.")
+            }
+            val path = (item["path"] as? String)?.takeIf(String::isNotBlank)
+                ?: throw PackageImportException("Integrity-Pfad fehlt.")
+            val checksum = (item["sha256"] as? String)
+                ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+                ?: throw PackageImportException("Integrity-Hash für '$path' ist ungültig.")
+            path to checksum
+        }
+        if (checksums.size != files.size) {
+            throw PackageImportException("Integrity enthält doppelte Pfade.")
+        }
+        if (checksums.keys != entries.keys) {
+            throw PackageImportException("Integrity deckt nicht alle Paketdateien ab.")
+        }
+        checksums.forEach { (path, expected) ->
+            val digest = entries.getValue(path).inputStream().use { input ->
+                val sha = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) throw PackageImportException("Integrity-Datei kann nicht gelesen werden.")
+                    sha.update(buffer, 0, read)
+                }
+                sha.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            }
+            if (digest != expected) {
+                throw PackageImportException("Integrität von '$path' ist verletzt.")
+            }
+        }
+    }
+
+    private fun validateInspectionContexts(
+        manifest: Map<*, *>,
+        contexts: Map<String, InspectionSectionContext>
+    ) {
+        if (contexts.isEmpty()) return
+        val inspection = manifest["inspection_package"] as? Map<*, *>
+            ?: throw PackageImportException(
+                "section_contexts benötigt eine gültige inspection_package-Identität im Manifest."
+            )
+        val inspectionId = inspection["inspection_id"] as? String
+            ?: throw PackageImportException("inspection_package.inspection_id fehlt oder ist ungültig.")
+        val sourceIds = mutableSetOf<String>()
+        (inspection["history"] as? Map<*, *>)?.let { history ->
+            (history["predecessor_inspection_id"] as? String)
+                ?.takeIf(String::isNotBlank)
+                ?.let(sourceIds::add)
+            val considered = history["considered_inspection_ids"] ?: return@let
+            val ids = considered as? List<*>
+                ?: throw PackageImportException(
+                    "inspection_package.history.considered_inspection_ids muss eine Liste sein."
+                )
+            ids.forEach {
+                val id = it as? String
+                    ?: throw PackageImportException("Eine betrachtete Inspektions-ID ist ungültig.")
+                sourceIds += id
+            }
+        }
+        val rawSources = inspection["source_packages"] ?: emptyList<Any>()
+        val sources = rawSources as? List<*>
+            ?: throw PackageImportException("inspection_package.source_packages muss eine Liste sein.")
+        sources.forEach { raw ->
+            val source = raw as? Map<*, *>
+                ?: throw PackageImportException("inspection_package.source_packages enthält einen ungültigen Eintrag.")
+            val id = source["inspection_id"] as? String
+                ?: throw PackageImportException("Eine Quellpaket-ID fehlt oder ist ungültig.")
+            sourceIds += id
+        }
+        contexts.forEach { (sectionId, context) ->
+            context.preAssignment?.let { assignment ->
+                if (assignment.inspectionId != inspectionId) {
+                    throw PackageImportException(
+                        "Pre-Assignment von Abschnitt '$sectionId' gehört nicht zu '$inspectionId'."
+                    )
+                }
+            }
+            val history = context.history
+            val referencedInspectionIds = buildSet {
+                addAll(history?.sourceInspections.orEmpty().map { it.inspectionId })
+                addAll(history?.priorFindings.orEmpty().map { it.sourceInspectionId })
+                addAll(history?.priorMeasures.orEmpty().map { it.sourceInspectionId })
+                addAll(
+                    context.preAssignment?.instructions.orEmpty()
+                        .mapNotNull { it.sourceInspectionId.takeIf(String::isNotBlank) }
+                )
+            }
+            if (referencedInspectionIds.isNotEmpty() && sourceIds.isEmpty()) {
+                throw PackageImportException("Historische Quellinspektionen sind im Manifest nicht deklariert.")
+            }
+            val undeclared = referencedInspectionIds - sourceIds
+            if (undeclared.isNotEmpty()) {
+                throw PackageImportException(
+                    "Abschnitt '$sectionId' referenziert nicht deklarierte Inspektionen: " +
+                        undeclared.sorted().joinToString()
+                )
+            }
+            val measureList = history?.priorMeasures.orEmpty()
+            val measures = measureList.associateBy { it.measureId }
+            if (measures.size != measureList.size) {
+                throw PackageImportException("Abschnitt '$sectionId' enthält doppelte historische Maßnahmen-IDs.")
+            }
+            context.preAssignment?.instructions.orEmpty().forEach { instruction ->
+                val measureId = instruction.sourceMeasureId.takeIf(String::isNotBlank) ?: return@forEach
+                val measure = measures[measureId]
+                    ?: throw PackageImportException(
+                        "Abschnitt '$sectionId' referenziert unbekannte historische Maßnahme '$measureId'."
+                    )
+                if (instruction.sourceInspectionId.isNotBlank() &&
+                    instruction.sourceInspectionId != measure.sourceInspectionId
+                ) {
+                    throw PackageImportException(
+                        "Maßnahme '$measureId' gehört nicht zur referenzierten Inspektion " +
+                            "'${instruction.sourceInspectionId}'."
+                    )
+                }
+                if (measure.relatedItemId != instruction.relatedItemId) {
+                    throw PackageImportException(
+                            "Maßnahme '$measureId' gehört nicht zu Prüfpunkt '${instruction.relatedItemId}'."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun validateRelatedHistoryAnswers(
+        sql: ParsedSql,
+        sections: List<Section>,
+        contexts: Map<String, InspectionSectionContext>,
+        updates: List<MeasureUpdate>
+    ) {
+        sql.answers.filter { it.fieldId == "related_history" }.forEach { answer ->
+            val section = sections.firstOrNull { candidate ->
+                candidate.questions.any { it.id == answer.questionId }
+            } ?: throw PackageImportException(
+                "Historienbezug enthält einen unbekannten Prüfpunkt '${answer.questionId}'."
+            )
+            val value = runCatching { Json.parseToJsonElement(answer.valueJson) }.getOrNull() as? JsonObject
+                ?: throw PackageImportException(
+                    "Historienbezug von '${answer.questionId}' muss ein JSON-Objekt sein."
+                )
+            val allowed = setOf(
+                "prior_inspection_id", "prior_measure_id", "measure_update_id", "follow_up_status"
+            )
+            if (value.keys.any { it !in allowed }) {
+                throw PackageImportException(
+                    "Historienbezug von '${answer.questionId}' enthält unbekannte Eigenschaften."
+                )
+            }
+            fun required(name: String): String =
+                (value[name] as? JsonPrimitive)
+                    ?.takeIf { it.isString }
+                    ?.contentOrNull
+                    ?.takeIf(String::isNotBlank)
+                    ?: throw PackageImportException(
+                            "Historienbezug von '${answer.questionId}' benötigt '$name'."
+                    )
+            val inspectionId = required("prior_inspection_id")
+            val measureId = required("prior_measure_id")
+            val followUpStatus = required("follow_up_status")
+            if (followUpStatus !in setOf(
+                    "offen", "weiter offen", "fortgefuehrt", "wieder offen", "erledigt"
+                )
+            ) {
+                throw PackageImportException(
+                    "Historienbezug von '${answer.questionId}' enthält einen unbekannten Status."
+                )
+            }
+            val measure = contexts[section.id]
+                ?.history
+                ?.priorMeasures
+                ?.firstOrNull { it.measureId == measureId }
+                ?: throw PackageImportException(
+                    "Historienbezug von '${answer.questionId}' referenziert eine unbekannte Maßnahme."
+                )
+            if (measure.sourceInspectionId != inspectionId) {
+                throw PackageImportException(
+                    "Historienbezug von '${answer.questionId}' verweist auf die falsche Inspektion."
+                )
+            }
+            if (measure.relatedItemId != answer.questionId) {
+                throw PackageImportException(
+                    "Historienbezug von '${answer.questionId}' verweist auf eine Maßnahme eines anderen Prüfpunkts."
+                )
+            }
+            val updateId = if (value.containsKey("measure_update_id")) {
+                (value["measure_update_id"] as? JsonPrimitive)
+                    ?.takeIf { it.isString }
+                    ?.contentOrNull
+                    ?.takeIf(String::isNotBlank)
+                    ?: throw PackageImportException(
+                        "Historienbezug von '${answer.questionId}' enthält eine ungültige Maßnahmenfortschreibungs-ID."
+                    )
+            } else {
+                null
+            }
+            if (updateId == null && updates.any { it.measureId == measureId }) {
+                throw PackageImportException(
+                    "Historienbezug von '${answer.questionId}' benötigt die zugehörige Maßnahmenfortschreibung."
+                )
+            }
+            if (updateId != null) {
+                val update = updates.firstOrNull { it.updateId == updateId }
+                    ?: throw PackageImportException(
+                        "Historienbezug von '${answer.questionId}' referenziert eine unbekannte Maßnahmenfortschreibung."
+                    )
+                if (update.measureId != measureId || update.relatedItemId != answer.questionId) {
+                    throw PackageImportException(
+                        "Historienbezug von '${answer.questionId}' gehört nicht zur referenzierten Fortschreibung."
+                    )
+                }
+                val expectedStatus = when (update.updateType) {
+                    MeasureUpdateType.VERIFIED_CLOSED -> "erledigt"
+                    MeasureUpdateType.VERIFIED_OPEN -> "weiter offen"
+                    MeasureUpdateType.CONTINUED -> "fortgefuehrt"
+                    MeasureUpdateType.REOPENED -> "wieder offen"
+                }
+                if (followUpStatus != expectedStatus) {
+                    throw PackageImportException(
+                        "Historienstatus von '${answer.questionId}' widerspricht der Maßnahmenfortschreibung."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun validateMeasureUpdates(
+        manifest: Map<*, *>,
+        updates: List<MeasureUpdate>,
+        contexts: Map<String, InspectionSectionContext>,
+        media: List<PackageMedia>
+    ) {
+        if (updates.isEmpty()) return
+        val inspection = manifest["inspection_package"] as? Map<*, *>
+            ?: throw PackageImportException(
+                "measure_updates benötigt eine gültige inspection_package-Identität."
+            )
+        val inspectionId = inspection["inspection_id"] as? String
+            ?: throw PackageImportException("inspection_package.inspection_id fehlt.")
+        val historyMeasureList = contexts.values.flatMap { it.history?.priorMeasures.orEmpty() }
+        val historyMeasures = historyMeasureList.associateBy { it.measureId }
+        if (historyMeasures.size != historyMeasureList.size) {
+            throw PackageImportException("Historische Maßnahmen-IDs sind paketweit nicht eindeutig.")
+        }
+        val updatedMeasures = mutableSetOf<String>()
+        updates.forEach { update ->
+            if (update.inspectionId != inspectionId) {
+                throw PackageImportException(
+                    "Maßnahmenfortschreibung '${update.updateId}' gehört nicht zu '$inspectionId'."
+                )
+            }
+            if (!updatedMeasures.add(update.measureId)) {
+                throw PackageImportException(
+                    "Maßnahme '${update.measureId}' wird in einem Paket mehrfach fortgeschrieben."
+                )
+            }
+            val measure = historyMeasures[update.measureId]
+                ?: throw PackageImportException(
+                    "Maßnahmenfortschreibung '${update.updateId}' referenziert eine unbekannte Maßnahme."
+                )
+            if (update.relatedItemId != measure.relatedItemId) {
+                throw PackageImportException(
+                    "Maßnahmenfortschreibung '${update.updateId}' verweist auf den falschen Prüfpunkt."
+                )
+            }
+            if (update.updateType == MeasureUpdateType.VERIFIED_CLOSED &&
+                update.evidenceReference.isBlank()
+            ) {
+                throw PackageImportException(
+                    "Erledigte Maßnahmenfortschreibung '${update.updateId}' benötigt einen Nachweis."
+                )
+            }
+            if (update.evidenceReference.startsWith("package://")) {
+                val archivePath = update.evidenceReference.removePrefix("package://")
+                if (media.none { it.archivePath == archivePath }) {
+                    throw PackageImportException(
+                        "Nachweis von Maßnahmenfortschreibung '${update.updateId}' fehlt im Paket."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun validateReferencedFiles(files: Set<String>, layout: PackageLayout) {
+        val references = layout.referencedFiles()
+        val duplicateReferences = references.groupBy { it }.filterValues { it.size > 1 }.keys
+        if (duplicateReferences.isNotEmpty()) {
+            throw PackageImportException(
+                "Manifest referenziert Dateien mehrfach: ${duplicateReferences.sorted().joinToString()}"
+            )
+        }
+        val referenced = references.toSet()
+        val missing = referenced - files
+        if (missing.isNotEmpty()) {
+            throw PackageImportException("Pflichtdateien fehlen: ${missing.sorted().joinToString()}")
+        }
+        val unexpected = files - referenced
+        if (unexpected.isNotEmpty()) {
+            throw PackageImportException(
+                "Das YAML beschreibt nicht alle Paketdateien: ${unexpected.sorted().joinToString()}"
+            )
+        }
+    }
+
+    private fun validateArchivePath(path: String, directory: Boolean) {
+        val normalized = path.removeSuffix("/")
+        if (normalized.isEmpty() || path.length > 512 || path.startsWith('/') || '\\' in path ||
+            normalized.split('/').any { it.isEmpty() || it.length > 120 || it == "." || it == ".." } ||
+            (directory && !path.endsWith("/")) || (!directory && path.endsWith("/"))
+        ) {
+            throw PackageImportException("Der ZIP-Pfad ist ungültig: $path")
         }
     }
 

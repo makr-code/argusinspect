@@ -15,9 +15,16 @@ data class ChecklistPackage(
     val checklistVersion: String,
     val sections: List<Section>,
     val schemas: Map<String, FieldSchema>,
+    val sectionContexts: Map<String, InspectionSectionContext> = emptyMap(),
+    val measureUpdates: List<MeasureUpdate> = emptyList(),
     val packageAnswers: List<PackageAnswer> = emptyList(),
+    val inspectionResults: InspectionResults? = null,
+    val inspectionId: String = "",
+    val inspectionStatus: String = "",
     val packagedMedia: List<PackageMedia> = emptyList(),
-    val uiDefinition: String,
+    val presentation: PresentationDefinition = defaultPresentationDefinition(),
+    @Deprecated("Nur zur Deserialisierung bereits vorhandener Room-Arbeitskopien.")
+    val uiDefinition: String = "",
     val databaseContract: String,
     val mediaContract: String
 )
@@ -26,7 +33,13 @@ data class ChecklistPackage(
 data class PackageAnswer(val questionId: String, val fieldId: String, val valueJson: String)
 
 @Serializable
-data class PackageMedia(val fileName: String, val mediaType: String, val localPath: String)
+data class PackageMedia(
+    val fileName: String,
+    val mediaType: String,
+    val localPath: String,
+    val archivePath: String,
+    val checksum: String = ""
+)
 
 @Serializable
 data class Section(val id: String, val title: String, val questions: List<Question>)

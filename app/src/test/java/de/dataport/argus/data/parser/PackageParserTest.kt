@@ -14,7 +14,19 @@ import org.junit.Test
 class PackageParserTest {
     private val parser = PackageParser()
     private val files = mapOf(
-        "manifest.yaml" to "format_version: '1'",
+        "manifest.yaml" to """
+            format_version: "2"
+            structure:
+              checklist_definition: checklist_definition.yaml
+              form_schema: form_schema.yaml
+              package_data: package_data.sql
+            presentation:
+              ui_definition: ui_definition.yaml
+            storage:
+              database_contract: database_contract.yaml
+              media_contract: media_contract.yaml
+              media_directory: media
+        """.trimIndent(),
         "checklist_definition.yaml" to """
             checklist_id: checklist
             checklist_version: "1"
@@ -27,7 +39,23 @@ class PackageParserTest {
                     response_schema: text
         """.trimIndent(),
         "form_schema.yaml" to "schemas:\n  text:\n    type: text",
-        "ui_definition.yaml" to "layout: card",
+        "ui_definition.yaml" to """
+            schema_version: "1.0"
+            inspection:
+              section_layout: accordion
+              section_default_expanded: false
+            sections:
+              defaults:
+                container: card
+              overrides: {}
+            questions:
+              defaults:
+                container: card
+                authority_data: collapsible
+                legal_references: collapsible
+                follow_up: inline_when_deviation
+              overrides: {}
+        """.trimIndent(),
         "database_contract.yaml" to "version: '1'",
         "media_contract.yaml" to "version: '1'",
         "package_data.sql" to """
@@ -55,6 +83,309 @@ class PackageParserTest {
         assertEquals("test", result.packageId)
         assertEquals("q1", result.sections.single().questions.single().id)
         assertEquals("\"Erfüllt\"", result.packageAnswers.single().valueJson)
+    }
+
+    @Test
+    fun rejectsLegacyManifestWithoutDeclarativePaths() {
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("manifest.yaml" to "format_version: '1'"))
+        }
+    }
+
+    @Test
+    fun rejectsPresentationOverridesForUnknownIds() {
+        val invalid = files.getValue("ui_definition.yaml")
+            .replace(
+                "overrides: {}",
+                "overrides:\n    missing_question:\n      priority: high"
+            )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("ui_definition.yaml" to invalid))
+        }
+    }
+
+    @Test
+    fun validatesManifestInspectionIdentityAgainstPackageData() {
+        val identity = """
+            inspection_package:
+              inspection_id: test
+              facility_id: facility
+              title: Test
+              status: completed
+              checklist_reference:
+                checklist_id: checklist
+                checklist_version: "1"
+        """.trimIndent()
+        val manifest = files.getValue("manifest.yaml").replace(
+            "format_version: \"2\"",
+            "format_version: \"2\"\n$identity"
+        )
+
+        assertEquals("test", parser.parse(files + ("manifest.yaml" to manifest)).packageId)
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(
+                files + ("manifest.yaml" to manifest.replace("facility_id: facility", "facility_id: other"))
+            )
+        }
+    }
+
+    @Test
+    fun importsManifestDeclaredSectionContextWithoutCreatingAnswers() {
+        val manifest = files.getValue("manifest.yaml").replace(
+            "format_version: \"2\"",
+            """
+            format_version: "2"
+            inspection_package:
+              inspection_id: test
+              facility_id: facility
+              title: Test
+              status: completed
+              checklist_reference:
+                checklist_id: checklist
+                checklist_version: "1"
+              history:
+                predecessor_inspection_id: OLD
+              source_packages:
+                - inspection_id: OLD
+                  purpose: Historie
+                  import_mode: reference_only
+            """.trimIndent()
+        ).replace(
+            "package_data: package_data.sql",
+            """
+            package_data: package_data.sql
+              section_contexts:
+                - section_id: a
+                  history: context/history.yaml
+                  pre_assignment: context/pre_assignment.yaml
+            """.trimIndent()
+        )
+        val history = """
+            schema_version: "1.0"
+            history:
+              section_id: a
+              generated_at: "2026-12-14T12:58:13+01:00"
+              source_inspections:
+                - inspection_id: OLD
+                  inspection_date: "2025-06-18"
+                  inspection_type: Routinekontrolle
+              prior_findings:
+                - source_inspection_id: OLD
+                  related_item_id: q1
+                  source_result_reference: OLD/results.yaml#q1
+                  finding_summary: Historische Feststellung
+              prior_measures:
+                - measure_id: MEAS_1
+                  source_inspection_id: OLD
+                  related_item_id: q1
+                  title: Nachweis nachreichen
+                  status_at_export: open
+        """.trimIndent()
+        val assignment = """
+            schema_version: "1.0"
+            pre_assignment:
+              section_id: a
+              inspection_id: test
+              created_at: "2026-12-14T12:58:13+01:00"
+              instructions:
+                - priority: high
+                  related_item_id: q1
+                  title: Erneut prüfen
+                  instruction: Den Sachverhalt neu feststellen.
+                  historical_reference:
+                    source_inspection_id: OLD
+                    source_measure_id: MEAS_1
+        """.trimIndent()
+
+        val parsed = parser.parse(
+            files + mapOf(
+                "manifest.yaml" to manifest,
+                "context/history.yaml" to history,
+                "context/pre_assignment.yaml" to assignment
+            )
+        )
+
+        assertEquals("Historische Feststellung", parsed.sectionContexts["a"]
+            ?.history?.priorFindings?.single()?.findingSummary)
+        assertEquals(listOf("\"Erfüllt\""), parsed.packageAnswers.map { it.valueJson })
+        val sqlWithRelatedHistory = files.getValue("package_data.sql") +
+            """
+
+            INSERT INTO package_answers (question_id, field_id, value_json) VALUES (
+                'q1', 'related_history',
+                '{"prior_inspection_id":"OLD","prior_measure_id":"MEAS_1","follow_up_status":"offen"}'
+            );
+            """.trimIndent()
+        parser.parse(
+            files + mapOf(
+                "manifest.yaml" to manifest,
+                "package_data.sql" to sqlWithRelatedHistory,
+                "context/history.yaml" to history,
+                "context/pre_assignment.yaml" to assignment
+            )
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(
+                files + mapOf(
+                    "manifest.yaml" to manifest,
+                    "package_data.sql" to sqlWithRelatedHistory.replace(
+                        "\"prior_inspection_id\":\"OLD\"",
+                        "\"prior_inspection_id\":\"OTHER\""
+                    ),
+                    "context/history.yaml" to history,
+                    "context/pre_assignment.yaml" to assignment
+                )
+            )
+        }
+        val manifestWithUpdates = manifest.replace(
+            "package_data: package_data.sql",
+            "package_data: package_data.sql\n  measure_updates: measure_updates.yaml"
+        )
+        val measureUpdates = """
+            schema_version: "1.0"
+            measure_updates:
+              - measure_update_id: UPDATE_1
+                measure_id: MEAS_1
+                inspection_id: test
+                update_type: VERIFIED_CLOSED
+                updated_at: "2026-12-14T10:20:00+01:00"
+                related_item_id: q1
+                evidence_reference: DMS-REF-1
+        """.trimIndent()
+        val sqlWithMeasureUpdate = sqlWithRelatedHistory.replace(
+            "\"follow_up_status\":\"offen\"",
+            "\"measure_update_id\":\"UPDATE_1\",\"follow_up_status\":\"erledigt\""
+        )
+        parser.parse(
+            files + mapOf(
+                "manifest.yaml" to manifestWithUpdates,
+                "package_data.sql" to sqlWithMeasureUpdate,
+                "context/history.yaml" to history,
+                "context/pre_assignment.yaml" to assignment,
+                "measure_updates.yaml" to measureUpdates
+            )
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(
+                files + mapOf(
+                    "manifest.yaml" to manifestWithUpdates,
+                    "package_data.sql" to sqlWithRelatedHistory.replace(
+                        "\"follow_up_status\":\"offen\"",
+                        "\"measure_update_id\":\"UPDATE_1\",\"follow_up_status\":\"weiter offen\""
+                    ),
+                    "context/history.yaml" to history,
+                    "context/pre_assignment.yaml" to assignment,
+                    "measure_updates.yaml" to measureUpdates
+                )
+            )
+        }
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(
+                files + mapOf(
+                    "manifest.yaml" to manifest,
+                    "context/history.yaml" to history,
+                    "context/pre_assignment.yaml" to assignment.replace(
+                        "inspection_id: test",
+                        "inspection_id: OTHER"
+                    )
+                )
+            )
+        }
+        val manifestWithSecondSource = manifest.replace(
+            "import_mode: reference_only",
+            "import_mode: reference_only\n" +
+                "                - inspection_id: OTHER\n" +
+                "                  purpose: Historie\n" +
+                "                  import_mode: reference_only"
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(
+                files + mapOf(
+                    "manifest.yaml" to manifestWithSecondSource,
+                    "context/history.yaml" to history,
+                    "context/pre_assignment.yaml" to assignment.replace(
+                        "source_inspection_id: OLD",
+                        "source_inspection_id: OTHER"
+                    )
+                )
+            )
+        }
+    }
+
+    @Test
+    fun v2ManifestDefinesTextAndMediaPaths() {
+        val manifest = """
+            format_version: "2"
+            structure:
+              checklist_definition: definitions/checklist.yaml
+              form_schema: definitions/fields.yaml
+              package_data: state/package.sql
+            presentation:
+              ui_definition: presentation/layout.yaml
+            storage:
+              database_contract: contracts/database.yaml
+              media_contract: contracts/media.yaml
+              media_directory: evidence/photos
+        """.trimIndent()
+        val nestedFiles = mapOf(
+            "manifest.yaml" to manifest,
+            "definitions/checklist.yaml" to files.getValue("checklist_definition.yaml"),
+            "definitions/fields.yaml" to files.getValue("form_schema.yaml"),
+            "state/package.sql" to files.getValue("package_data.sql"),
+            "presentation/layout.yaml" to files.getValue("ui_definition.yaml"),
+            "contracts/database.yaml" to files.getValue("database_contract.yaml"),
+            "contracts/media.yaml" to files.getValue("media_contract.yaml")
+        )
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            nestedFiles.forEach { (path, content) ->
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(content.toByteArray())
+                zip.closeEntry()
+            }
+            zip.putNextEntry(ZipEntry("evidence/photos/photo.jpg"))
+            zip.write(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0))
+            zip.closeEntry()
+        }
+
+        val parsed = parser.readZip(ByteArrayInputStream(output.toByteArray()))
+
+        assertEquals("test", parsed.packageId)
+        assertEquals("evidence/photos/photo.jpg", parsed.packagedMedia.single().archivePath)
+        assertEquals("1.0", parsed.presentation.schemaVersion)
+    }
+
+    @Test
+    fun v2RejectsMediaOutsideManifestStoragePath() {
+        val manifest = """
+            format_version: "2"
+            structure:
+              checklist_definition: checklist.yaml
+              form_schema: fields.yaml
+              package_data: package.sql
+            presentation:
+              ui_definition: ui.yaml
+            storage:
+              database_contract: database.yaml
+              media_contract: media.yaml
+              media_directory: evidence
+        """.trimIndent()
+        val invalidFiles = mapOf(
+            "manifest.yaml" to manifest,
+            "checklist.yaml" to files.getValue("checklist_definition.yaml"),
+            "fields.yaml" to files.getValue("form_schema.yaml"),
+            "package.sql" to files.getValue("package_data.sql"),
+            "ui.yaml" to files.getValue("ui_definition.yaml"),
+            "database.yaml" to files.getValue("database_contract.yaml"),
+            "media.yaml" to files.getValue("media_contract.yaml")
+        )
+
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(archive(
+                invalidFiles,
+                mapOf("photo.jpg" to byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0))
+            )))
+        }
     }
 
     @Test
@@ -215,7 +546,7 @@ class PackageParserTest {
     }
 
     @Test
-    fun acceptsExplicitMediaDirectoryButRejectsNestedDirectories() {
+    fun acceptsExplicitAndNestedDirectories() {
         fun zipWithDirectory(directory: String): ByteArray {
             val output = ByteArrayOutputStream()
             ZipOutputStream(output).use { zip ->
@@ -233,9 +564,7 @@ class PackageParserTest {
             return output.toByteArray()
         }
         assertEquals(1, parser.readZip(ByteArrayInputStream(zipWithDirectory("media/"))).packagedMedia.size)
-        assertThrows(PackageImportException::class.java) {
-            parser.readZip(ByteArrayInputStream(zipWithDirectory("media/nested/")))
-        }
+        assertEquals(1, parser.readZip(ByteArrayInputStream(zipWithDirectory("media/nested/"))).packagedMedia.size)
     }
 
     @Test

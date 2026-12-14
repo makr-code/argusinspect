@@ -11,7 +11,9 @@ data class ChecklistPackageEntity(
     val packageVersion: String,
     val title: String,
     val importedAt: String,
-    val packageJson: String
+    val packageJson: String,
+    @ColumnInfo(defaultValue = "''") val archivePath: String = "",
+    @ColumnInfo(defaultValue = "''") val archiveSha256: String = ""
 )
 
 @Entity(primaryKeys = ["packageId", "packageVersion", "metadataKey"])
