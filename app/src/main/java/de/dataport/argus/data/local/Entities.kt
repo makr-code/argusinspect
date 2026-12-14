@@ -1,0 +1,102 @@
+package de.dataport.argus.data.local
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(primaryKeys = ["packageId", "packageVersion"])
+data class ChecklistPackageEntity(
+    val packageId: String,
+    val packageVersion: String,
+    val title: String,
+    val importedAt: String,
+    val packageJson: String
+)
+
+@Entity(primaryKeys = ["checklistId", "checklistVersion", "packageId", "packageVersion"])
+data class ChecklistDefinitionEntity(
+    val checklistId: String,
+    val checklistVersion: String,
+    val packageId: String,
+    val packageVersion: String,
+    val definitionJson: String
+)
+
+@Entity
+data class InspectionEntity(
+    @PrimaryKey val inspectionId: String,
+    val packageId: String,
+    val packageVersion: String,
+    val checklistId: String,
+    val checklistVersion: String,
+    val facilityId: String,
+    val status: String,
+    val startedAt: String,
+    val completedAt: String?,
+    val createdBy: String,
+    val deviceId: String,
+    val appVersion: String,
+    val syncStatus: String,
+    val lastModifiedAt: String,
+    val fileNumber: String = "",
+    val reason: String = "",
+    val organisation: String = "",
+    val operatingState: String = "",
+    val operatorRepresentative: String = "",
+    val responsiblePerson: String = ""
+)
+
+@Entity(indices = [Index(value = ["inspectionId", "questionId", "fieldId"], unique = true)])
+data class InspectionResponseEntity(
+    @PrimaryKey val responseId: String,
+    val inspectionId: String,
+    val sectionId: String,
+    val groupId: String,
+    val questionId: String,
+    val fieldId: String,
+    val valueJson: String,
+    val createdAt: String,
+    val updatedAt: String
+)
+
+@Entity
+data class DynamicFindingEntity(
+    @PrimaryKey val findingId: String,
+    val inspectionId: String,
+    val sectionId: String?,
+    val category: String,
+    val locationJson: String,
+    val findingText: String,
+    val operatorStatement: String,
+    val evidence: String,
+    val assessment: String,
+    val actionRequiredJson: String,
+    val responsiblePerson: String,
+    val dueDate: String,
+    val createdAt: String,
+    val createdBy: String
+)
+
+@Entity
+data class MediaAttachmentEntity(
+    @PrimaryKey val mediaId: String,
+    val inspectionId: String,
+    val questionId: String?,
+    val findingId: String?,
+    val mediaType: String,
+    val fileName: String,
+    val localPath: String,
+    val storageReference: String?,
+    val capturedAt: String,
+    val capturedBy: String,
+    val deviceId: String,
+    val checksum: String?,
+    val syncStatus: String
+)
+
+@Entity(primaryKeys = ["inspectionId", "sectionId"])
+data class SectionProgressEntity(
+    val inspectionId: String,
+    val sectionId: String,
+    val status: String
+)

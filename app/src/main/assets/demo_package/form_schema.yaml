@@ -1,0 +1,12 @@
+schemas:
+  short_text:
+    type: text
+  compliance_status:
+    type: radio
+    options:
+      - Erfüllt
+      - Abweichung
+      - Nicht prüfbar
+      - Nicht anwendbar
+  standard_deviation:
+    type: textarea

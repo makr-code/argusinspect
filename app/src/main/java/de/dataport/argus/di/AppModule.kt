@@ -1,0 +1,23 @@
+package de.dataport.argus.di
+
+import android.content.Context
+import androidx.room.Room
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import de.dataport.argus.data.local.ArgusDatabase
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object AppModule {
+    @Provides
+    @Singleton
+    fun database(@ApplicationContext context: Context): ArgusDatabase =
+        Room.databaseBuilder(context, ArgusDatabase::class.java, "argus.db").build()
+
+    @Provides
+    fun dao(database: ArgusDatabase) = database.dao()
+}

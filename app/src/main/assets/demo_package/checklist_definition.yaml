@@ -1,0 +1,21 @@
+checklist_id: demo_checklist
+checklist_version: "1.0"
+sections:
+  - id: section_a
+    title: "A: Administrative Angaben zur Kontrolle"
+    questions:
+      - id: a01_aktenzeichen
+        question: "Welches Aktenzeichen ist der Kontrolle zugeordnet?"
+        response_schema: short_text
+        required: true
+  - id: section_b
+    title: "B: Betreiberdatenabgleich"
+    questions:
+      - id: b01_betreiber_identitaet
+        question: "Ist der aktuelle Betreiber mit dem Genehmigungsadressaten identisch?"
+        authority_data: "Genehmigungsadressat: Treuenbrietzener Krähenberg e. V."
+        legal_reference:
+          - "Genehmigungsbescheid vom 24.02.2017"
+        response_schema: compliance_status
+        follow_up_schema: standard_deviation
+        required: true
