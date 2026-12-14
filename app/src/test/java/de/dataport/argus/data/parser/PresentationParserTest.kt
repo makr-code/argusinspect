@@ -4,6 +4,7 @@ import de.dataport.argus.domain.model.DisclosurePresentation
 import de.dataport.argus.domain.model.MediaActionPresentation
 import de.dataport.argus.domain.model.PresentationContainer
 import de.dataport.argus.domain.model.SectionLayout
+import de.dataport.argus.domain.model.defaultPresentationDefinition
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -11,6 +12,11 @@ import org.junit.Test
 
 class PresentationParserTest {
     private val parser = PresentationParser()
+
+    @Test
+    fun omittedObjectsUseDefaults() {
+        assertEquals(defaultPresentationDefinition(), parser.parse("schema_version: \"1.0\""))
+    }
 
     @Test
     fun parsesPresentationSemanticsAndOverrides() {

@@ -150,7 +150,7 @@ class SectionContextParser @Inject constructor() {
     private fun Map<*, *>.objectValue(name: String, required: Boolean = false): Map<*, *> {
         if (!containsKey(name)) {
             if (required) throw PackageImportException("Abschnittskontext-Eigenschaft '$name' fehlt.")
-            return emptyMap()
+            return emptyMap<Any?, Any?>()
         }
         return this[name] as? Map<*, *>
             ?: throw PackageImportException("Abschnittskontext-Eigenschaft '$name' muss ein YAML-Objekt sein.")
