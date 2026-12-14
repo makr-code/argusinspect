@@ -63,6 +63,12 @@ Handlungs- oder Prüfbedarf wird getrennt für Prüfpunkte und Zusatzfeststellun
 gezählt; ein Bearbeitungsstatus für Maßnahmen und eine gesonderte Erfassung nachzureichender Unterlagen
 fehlen noch. Unvollständige oder ungültige Antworten können nach ausdrücklicher Warnung und Bestätigung
 dennoch abgeschlossen werden.
+Gesamtbewertung und Nachkontrollbedarf können vor dem Abschluss ausdrücklich als Entwurf gespeichert
+werden. Noch nicht gespeicherte Eingaben können bei Prozessende verloren gehen.
+Medienergebnisse werden dem beim Start gewählten Prüfpunkt beziehungsweise der Feststellung
+zugeordnet. Abgewiesene Aufnahmen bleiben im privaten Speicher, können aber noch nicht über die
+Oberfläche wiederhergestellt werden. Laufende Sprachaufnahmen überstehen keinen Prozessabbruch;
+offene Aufnahmevorgänge blockieren den Abschluss nach Prozessneustart nicht zuverlässig.
 Ein vollständiger End-to-End-Test auf Android-Geräten, eine Sicherheits- und Datenschutzfreigabe,
 Zugriffskontrolle, Backup-/Wiederherstellungsstrategie und ein Betriebskonzept stehen aus.
 Der Prototyp darf deshalb nicht für echte behördliche Kontrollen oder sensible Daten eingesetzt werden.

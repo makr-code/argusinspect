@@ -60,6 +60,12 @@ data class SummaryDraft(
     val dirty: Boolean get() = assessment != savedAssessment || followUp != savedFollowUp
 }
 
+data class MediaTarget(
+    val inspectionId: String,
+    val questionId: String? = null,
+    val findingId: String? = null
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ArgusViewModel @Inject constructor(
@@ -92,6 +98,7 @@ class ArgusViewModel @Inject constructor(
     private val mutableSummaryBusy = MutableStateFlow(false)
     val summaryBusy = mutableSummaryBusy.asStateFlow()
     private var selectionGeneration = 0
+    private var pendingCompletionId: String? = null
 
     init {
         selectedId.value?.let { loadSummary(it) }
@@ -99,6 +106,7 @@ class ArgusViewModel @Inject constructor(
 
     fun clearMessage() { mutableMessage.value = null }
     fun select(id: String) {
+        cancelCompletionReview()
         savedStateHandle["selectedInspectionId"] = id
         loadSummary(id)
     }
@@ -160,10 +168,10 @@ class ArgusViewModel @Inject constructor(
                 mutableMessage.value = "Entwurf gespeichert."
             }
         }
+    }
 
-        fun discardSummary() {
-            if (!mutableSummaryBusy.value) selectedId.value?.let { loadSummary(it) }
-        }
+    fun discardSummary() {
+        if (!mutableSummaryBusy.value) selectedId.value?.let { loadSummary(it) }
     }
     fun importZip(uri: Uri) = runAction { repository.importZip(uri); mutableMessage.value = "Paket importiert." }
     fun importDemo() = runAction { repository.importDemo(); mutableMessage.value = "Demo-Paket importiert." }
@@ -255,30 +263,44 @@ class ArgusViewModel @Inject constructor(
         }
     }
 
-    fun createCaptureFile(extension: String): Pair<File, Uri>? {
-        val id = selectedId.value ?: return null
-        return mediaRepository.createCaptureFile(id, extension)
+    fun createCaptureFile(target: MediaTarget, extension: String): Pair<File, Uri> {
+        checkMediaRegistrationAllowed(target)
+        return mediaRepository.createCaptureFile(target.inspectionId, extension)
     }
 
-    fun importMedia(uri: Uri, questionId: String? = null, findingId: String? = null) {
-        val id = selectedId.value ?: return
+    private fun checkMediaRegistrationAllowed(target: MediaTarget) {
+        check(!mutableSummaryBusy.value && pendingCompletionId != target.inspectionId) {
+            "Der Kontrollabschluss wird geprüft. Medien können derzeit nicht gespeichert werden."
+        }
+    }
+
+    fun importMedia(uri: Uri, target: MediaTarget) {
         runAction {
-            val current = editableInspection(id)
+            checkMediaRegistrationAllowed(target)
+            val current = dao.validateMediaTarget(target.inspectionId, target.questionId, target.findingId)
             mediaRepository.importFromUri(
-                current.inspectionId, uri, questionId, findingId, current.createdBy, current.deviceId
+                current.inspectionId, uri, target.questionId, target.findingId, current.createdBy, current.deviceId
             )
         }
     }
 
-    fun registerCapturedMedia(file: File, extension: String, questionId: String? = null, findingId: String? = null) {
-        val id = selectedId.value ?: run { file.delete(); return }
+    fun registerCapturedMedia(file: File, extension: String, target: MediaTarget) {
         runAction {
-            val current = try { editableInspection(id) } catch (e: Exception) { file.delete(); throw e }
-            mediaRepository.registerCapturedFile(
-                current.inspectionId, file, extension, questionId, findingId, current.createdBy, current.deviceId
-            )
+            try {
+                checkMediaRegistrationAllowed(target)
+                val current = dao.validateMediaTarget(target.inspectionId, target.questionId, target.findingId)
+                mediaRepository.registerCapturedFile(
+                    current.inspectionId, file, extension, target.questionId, target.findingId, current.createdBy, current.deviceId
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error("${e.message}\nDie Aufnahme bleibt erhalten: ${file.absolutePath}")
+            }
         }
     }
+
+    fun cancelCompletionReview() { pendingCompletionId = null }
 
     fun prepareCompletion(onPrepared: (CompletionReview) -> Unit) {
         val id = selectedId.value ?: return
@@ -294,7 +316,10 @@ class ArgusViewModel @Inject constructor(
             }
             persistSummary(draft)
             val review = dao.reviewCompletion(id, draft.assessment, draft.followUp)
-            if (selectedId.value == id && selectionGeneration == generation) onPrepared(review)
+            if (selectedId.value == id && selectionGeneration == generation) {
+                pendingCompletionId = id
+                onPrepared(review)
+            }
         }
     }
 
@@ -302,15 +327,19 @@ class ArgusViewModel @Inject constructor(
         val id = selectedId.value ?: return
         val generation = selectionGeneration
         summaryAction {
-            val draft = mutableSummaryDraft.value
-            check(selectionGeneration == generation && draft != null && draft.inspectionId == id &&
-                !draft.dirty && draft.assessment == review.assessment && draft.followUp == review.followUp) {
-                "Der Entwurf wurde geändert. Bitte den Abschluss erneut prüfen."
+            try {
+                val draft = mutableSummaryDraft.value
+                check(selectionGeneration == generation && draft != null && draft.inspectionId == id &&
+                    !draft.dirty && draft.assessment == review.assessment && draft.followUp == review.followUp) {
+                    "Der Entwurf wurde geändert. Bitte den Abschluss erneut prüfen."
+                }
+                check(unsavedAnswers.none { it.first == id }) {
+                    "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
+                }
+                dao.completeInspection(id, draft.assessment, draft.followUp, Instant.now().toString(), review)
+            } finally {
+                cancelCompletionReview()
             }
-            check(unsavedAnswers.none { it.first == id }) {
-                "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
-            }
-            dao.completeInspection(id, draft.assessment, draft.followUp, Instant.now().toString(), review)
         }
     }
 
@@ -352,12 +381,6 @@ class ArgusViewModel @Inject constructor(
             }
             mutableMessage.value = "Kontrolldaten wurden als ZIP exportiert."
         }
-    }
-
-    private suspend fun editableInspection(id: String): InspectionEntity {
-        val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
-        check(current.status != "completed") { "Abgeschlossene Kontrollen können nicht bearbeitet werden." }
-        return current
     }
 
     private fun runAction(block: suspend () -> Unit) {

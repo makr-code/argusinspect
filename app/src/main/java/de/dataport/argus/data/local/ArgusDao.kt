@@ -208,6 +208,9 @@ interface ArgusDao {
     @Query("SELECT * FROM DynamicFindingEntity WHERE inspectionId = :id ORDER BY findingId")
     suspend fun getFindings(id: String): List<DynamicFindingEntity>
 
+    @Query("SELECT * FROM DynamicFindingEntity WHERE findingId = :id")
+    suspend fun getFinding(id: String): DynamicFindingEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveFinding(value: DynamicFindingEntity)
 
@@ -222,10 +225,30 @@ interface ArgusDao {
 
     @Transaction
     suspend fun saveInspectionMedia(value: MediaAttachmentEntity) {
+        validateMediaTarget(value.inspectionId, value.questionId, value.findingId)
         check(markInspectionModified(value.inspectionId, value.capturedAt) == 1) {
             "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
         }
         saveMedia(value)
+    }
+
+    @Transaction
+    suspend fun validateMediaTarget(id: String, questionId: String?, findingId: String?): InspectionEntity {
+        val inspection = getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
+        check(inspection.status != "completed") { "Abgeschlossene Kontrollen können nicht bearbeitet werden." }
+        require((questionId != null) xor (findingId != null)) { "Ein eindeutiges Medienziel ist erforderlich." }
+        if (findingId != null) {
+            check(getFinding(findingId)?.inspectionId == id) { "Die Feststellung gehört nicht zu dieser Kontrolle." }
+        }
+        if (questionId != null) {
+            val pkg = getPackage(inspection.packageId, inspection.packageVersion)
+                ?: error("Das Checklistenpaket wurde nicht gefunden.")
+            val checklist = Json.decodeFromString<ChecklistPackage>(pkg.packageJson)
+            check(checklist.sections.any { section -> section.questions.any { it.id == questionId } }) {
+                "Der Prüfpunkt gehört nicht zu dieser Kontrolle."
+            }
+        }
+        return inspection
     }
 
     @Query("SELECT * FROM MediaAttachmentEntity WHERE inspectionId = :id ORDER BY capturedAt")

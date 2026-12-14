@@ -68,7 +68,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-private data class MediaTarget(val questionId: String? = null, val findingId: String? = null)
 private data class CaptureRequest(val file: File, val extension: String, val target: MediaTarget)
 
 @Composable
@@ -88,15 +87,20 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
     val summaryBusy by vm.summaryBusy.collectAsState()
     var pendingPackage by remember { mutableStateOf<ChecklistPackage?>(null) }
     var findingDialog by rememberSaveable { mutableStateOf(false) }
+    var mediaInspectionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var mediaQuestionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var mediaFindingTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var captureFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var captureInspectionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var captureExtension by rememberSaveable { mutableStateOf<String?>(null) }
     var captureQuestionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var captureFindingTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var voiceRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var voiceFile by remember { mutableStateOf<File?>(null) }
-    var voiceTarget by remember { mutableStateOf(MediaTarget()) }
+    var voiceTarget by remember { mutableStateOf<MediaTarget?>(null) }
+    var permissionInspectionTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var permissionQuestionTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var permissionFindingTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var recordingVoice by remember { mutableStateOf(false) }
     var pendingVoiceMediaFileName by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingVoiceMediaInspectionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -140,6 +144,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
 
     fun clearCaptureRequest() {
         captureFilePath = null
+        captureInspectionTarget = null
         captureExtension = null
         captureQuestionTarget = null
         captureFindingTarget = null
@@ -148,9 +153,10 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
     fun currentCaptureRequest(): CaptureRequest? {
         val path = captureFilePath ?: return null
         val extension = captureExtension ?: return null
+        val inspectionId = captureInspectionTarget ?: return null
         return CaptureRequest(
             File(path), extension,
-            MediaTarget(captureQuestionTarget, captureFindingTarget)
+            MediaTarget(inspectionId, captureQuestionTarget, captureFindingTarget)
         )
     }
 
@@ -159,9 +165,14 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
         clearCaptureRequest()
         if (request == null) return
         if (success) {
-            vm.registerCapturedMedia(request.file, request.extension, request.target.questionId, request.target.findingId)
-        } else {
+            vm.registerCapturedMedia(request.file, request.extension, request.target)
+        } else if (request.file.length() == 0L) {
             request.file.delete()
+        } else {
+            Toast.makeText(
+                context, "Aufnahme abgebrochen. Die Datei bleibt erhalten: ${request.file.absolutePath}",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -172,7 +183,23 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
         finishCapture(success)
     }
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.importMedia(uri, mediaQuestionTarget, mediaFindingTarget)
+        val target = mediaInspectionTarget?.let { MediaTarget(it, mediaQuestionTarget, mediaFindingTarget) }
+        mediaInspectionTarget = null
+        mediaQuestionTarget = null
+        mediaFindingTarget = null
+        if (uri != null && target != null) vm.importMedia(uri, target)
+    }
+    fun pickMedia(target: MediaTarget) {
+        if (mediaInspectionTarget != null) return
+        mediaInspectionTarget = target.inspectionId
+        mediaQuestionTarget = target.questionId
+        mediaFindingTarget = target.findingId
+        runCatching { mediaPicker.launch(documentTypes) }.onFailure {
+            mediaInspectionTarget = null
+            mediaQuestionTarget = null
+            mediaFindingTarget = null
+            Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+        }
     }
     val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importZip(uri)
@@ -183,9 +210,16 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
         if (uri != null) vm.exportInspection(uri)
     }
     val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
+        val target = permissionInspectionTarget?.let {
+            MediaTarget(it, permissionQuestionTarget, permissionFindingTarget)
+        }
+        permissionInspectionTarget = null
+        permissionQuestionTarget = null
+        permissionFindingTarget = null
+        if (granted && target != null && visibleInspection?.inspectionId == target.inspectionId && !readOnly) {
             runCatching {
-                val destination = vm.createCaptureFile("m4a") ?: error("Keine Kontrolle ausgewählt.")
+                val destination = vm.createCaptureFile(target, "m4a")
+                voiceTarget = target
                 voiceFile = destination.first
                 val recorder = MediaRecorder()
                 voiceRecorder = recorder
@@ -201,7 +235,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             }.onFailure {
                 runCatching { voiceRecorder?.release() }
                 voiceRecorder = null
-                voiceFile?.delete()
+                voiceFile?.takeIf { file -> file.length() == 0L }?.delete()
                 voiceFile = null
                 recordingVoice = false
                 Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
@@ -216,15 +250,17 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
     }
 
     fun capture(extension: String, target: MediaTarget) {
+        if (captureFilePath != null) return
         runCatching {
-            val destination = vm.createCaptureFile(extension) ?: error("Keine Kontrolle ausgewählt.")
+            val destination = vm.createCaptureFile(target, extension)
             captureFilePath = destination.first.absolutePath
+            captureInspectionTarget = target.inspectionId
             captureExtension = extension
             captureQuestionTarget = target.questionId
             captureFindingTarget = target.findingId
             if (extension == "jpg") photoLauncher.launch(destination.second) else videoLauncher.launch(destination.second)
         }.onFailure {
-            currentCaptureRequest()?.file?.delete()
+            currentCaptureRequest()?.file?.takeIf { file -> file.length() == 0L }?.delete()
             clearCaptureRequest()
             Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
         }
@@ -239,13 +275,14 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
         recordingVoice = false
         voiceFile = null
         if (file != null) {
-            if (stopped) {
+            val target = voiceTarget
+            if ((stopped || file.length() > 0) && target != null) {
                 pendingVoiceMediaFileName = file.name
-                pendingVoiceMediaInspectionId = visibleInspection?.inspectionId
+                pendingVoiceMediaInspectionId = target.inspectionId
                 vm.clearMessage()
-                vm.registerCapturedMedia(file, "m4a", voiceTarget.questionId, voiceTarget.findingId)
+                vm.registerCapturedMedia(file, "m4a", target)
             }
-            else file.delete()
+            else if (file.length() == 0L) file.delete()
         }
     }
 
@@ -253,8 +290,16 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
         if (recordingVoice) {
             stopVoice()
         } else {
-            voiceTarget = target
-            audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+            if (permissionInspectionTarget != null) return
+            permissionInspectionTarget = target.inspectionId
+            permissionQuestionTarget = target.questionId
+            permissionFindingTarget = target.findingId
+            runCatching { audioPermission.launch(Manifest.permission.RECORD_AUDIO) }.onFailure {
+                permissionInspectionTarget = null
+                permissionQuestionTarget = null
+                permissionFindingTarget = null
+                Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -268,6 +313,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             if (voiceRecordingState.value) stopVoiceAction.value()
+            vm.cancelCompletionReview()
         }
     }
 
@@ -294,7 +340,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             }
         )
         completionReview?.let { review -> AlertDialog(
-            onDismissRequest = { completionReview = null },
+            onDismissRequest = { completionReview = null; vm.cancelCompletionReview() },
             title = { Text("Kontrolle abschließen") },
             text = { Text(review.warnings.joinToString("\n").ifBlank { "Die Kontrolle wird abgeschlossen." }) },
             confirmButton = {
@@ -303,7 +349,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                     completionReview = null
                 }) { Text(if (review.warnings.isEmpty()) "Abschließen" else "Trotzdem abschließen") }
             },
-            dismissButton = { TextButton(onClick = { completionReview = null }) { Text("Zurück") } }
+            dismissButton = { TextButton(onClick = { completionReview = null; vm.cancelCompletionReview() }) { Text("Zurück") } }
         ) }
         NavHost(navController = nav, startDestination = "home") {
             composable("home") {
@@ -385,19 +431,15 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                                             q, selectedPackage.schemas[q.responseSchema]?.type.orEmpty(),
                                             selectedPackage.schemas[q.responseSchema]?.options.orEmpty(),
                                             responses, media.filter { it.questionId == q.id },
-                                            recording = recordingVoice && voiceTarget.questionId == q.id,
+                                            recording = recordingVoice && voiceTarget?.inspectionId == activeInspection.inspectionId && voiceTarget?.questionId == q.id,
                                             voiceEnabled = (!readOnly && !recordingVoice) ||
-                                                (recordingVoice && voiceTarget.questionId == q.id),
+                                                (recordingVoice && voiceTarget?.inspectionId == activeInspection.inspectionId && voiceTarget?.questionId == q.id),
                                             readOnly = readOnly,
                                             onSave = { field, value -> vm.saveResponseValue(section.id, q.id, field, value) },
-                                            onPhoto = { capture("jpg", MediaTarget(questionId = q.id)) },
-                                            onVideo = { capture("mp4", MediaTarget(questionId = q.id)) },
-                                            onDocument = {
-                                                mediaQuestionTarget = q.id
-                                                mediaFindingTarget = null
-                                                mediaPicker.launch(documentTypes)
-                                            },
-                                            onVoice = { toggleVoice(MediaTarget(questionId = q.id)) }
+                                            onPhoto = { capture("jpg", MediaTarget(activeInspection.inspectionId, questionId = q.id)) },
+                                            onVideo = { capture("mp4", MediaTarget(activeInspection.inspectionId, questionId = q.id)) },
+                                            onDocument = { pickMedia(MediaTarget(activeInspection.inspectionId, questionId = q.id)) },
+                                            onVoice = { toggleVoice(MediaTarget(activeInspection.inspectionId, questionId = q.id)) }
                                         )
                                     }
                                     val warnings = sectionWarnings(
@@ -427,18 +469,16 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                                 finding.evidence.takeIf(String::isNotBlank)?.let { Text("Nachweis: $it") }
                                 if (!readOnly) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        TextButton(onClick = { capture("jpg", MediaTarget(findingId = finding.findingId)) }) { Text("Foto") }
-                                        TextButton(onClick = { capture("mp4", MediaTarget(findingId = finding.findingId)) }) { Text("Video") }
+                                        TextButton(onClick = { capture("jpg", MediaTarget(activeInspection.inspectionId, findingId = finding.findingId)) }) { Text("Foto") }
+                                        TextButton(onClick = { capture("mp4", MediaTarget(activeInspection.inspectionId, findingId = finding.findingId)) }) { Text("Video") }
                                         TextButton(onClick = {
-                                            mediaQuestionTarget = null
-                                            mediaFindingTarget = finding.findingId
-                                            mediaPicker.launch(documentTypes)
+                                            pickMedia(MediaTarget(activeInspection.inspectionId, findingId = finding.findingId))
                                         }) { Text("Datei") }
                                         TextButton(
-                                            enabled = !recordingVoice || voiceTarget.findingId == finding.findingId,
-                                            onClick = { toggleVoice(MediaTarget(findingId = finding.findingId)) }
+                                            enabled = !recordingVoice || (voiceTarget?.inspectionId == activeInspection.inspectionId && voiceTarget?.findingId == finding.findingId),
+                                            onClick = { toggleVoice(MediaTarget(activeInspection.inspectionId, findingId = finding.findingId)) }
                                         ) {
-                                            Text(if (recordingVoice && voiceTarget.findingId == finding.findingId) "Aufnahme stoppen" else "Sprachnotiz")
+                                            Text(if (recordingVoice && voiceTarget?.inspectionId == activeInspection.inspectionId && voiceTarget?.findingId == finding.findingId) "Aufnahme stoppen" else "Sprachnotiz")
                                         }
                                     }
                                 }

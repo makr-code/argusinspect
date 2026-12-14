@@ -106,8 +106,8 @@ class MediaRepository @Inject constructor(
         require(file.canonicalFile.parentFile == directory) {
             "Die Aufnahme gehört nicht zur ausgewählten Kontrolle."
         }
-        var persisted = false
-        try {
+        // External captures are the only copy; retain them when registration fails.
+        run {
             val digest = MessageDigest.getInstance("SHA-256")
             val header = ByteArray(32)
             var headerSize = 0
@@ -136,10 +136,7 @@ class MediaRepository @Inject constructor(
             currentCoroutineContext().ensureActive()
             withContext(NonCancellable) {
                 persist(inspectionId, file, mime, questionId, findingId, capturedBy, deviceId, digest.digest().toHex())
-                persisted = true
             }
-        } finally {
-            if (!persisted) file.delete()
         }
     }
 
