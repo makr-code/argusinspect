@@ -1,0 +1,37 @@
+schemas:
+  short_text:
+    type: text
+  compliance_status:
+    type: radio
+    options:
+      - Erfüllt
+      - Abweichung
+      - Nicht prüfbar
+      - Nicht anwendbar
+  standard_deviation:
+    type: textarea
+  quantity:
+    type: integer
+  inspection_date:
+    type: date
+  inspection_time:
+    type: time
+  confirmation:
+    type: checkbox
+  topics:
+    type: checkbox_group
+    options:
+      - Immissionsschutz
+      - Abfall
+      - Gewässerschutz
+  choice:
+    type: dropdown
+    options:
+      - Option A
+      - Option B
+  media:
+    type: media_collection
+  media_reference:
+    type: media_reference
+  location:
+    type: location

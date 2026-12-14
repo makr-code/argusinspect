@@ -1,0 +1,400 @@
+package de.dataport.argus.ui
+
+import android.app.Application
+import android.net.Uri
+import android.provider.Settings
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import de.dataport.argus.BuildConfig
+import de.dataport.argus.data.local.ArgusDao
+import de.dataport.argus.data.local.CompletionReview
+import de.dataport.argus.data.local.DynamicFindingEntity
+import de.dataport.argus.data.local.InspectionEntity
+import de.dataport.argus.data.local.InspectionResponseEntity
+import de.dataport.argus.data.local.SectionProgressEntity
+import de.dataport.argus.data.repository.ArgusRepository
+import de.dataport.argus.data.repository.InspectionExportRepository
+import de.dataport.argus.data.repository.MediaRepository
+import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.domain.model.initialResponses
+import java.io.File
+import java.time.Instant
+import java.util.UUID
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+data class InspectionStartData(
+    val fileNumber: String,
+    val reason: String,
+    val person: String,
+    val organisation: String,
+    val operatingState: String,
+    val operatorRepresentative: String,
+    val responsiblePerson: String
+)
+
+data class SummaryDraft(
+    val inspectionId: String,
+    val assessment: String,
+    val followUp: String,
+    val savedAssessment: String,
+    val savedFollowUp: String
+) {
+    val dirty: Boolean get() = assessment != savedAssessment || followUp != savedFollowUp
+}
+
+data class MediaTarget(
+    val inspectionId: String,
+    val questionId: String? = null,
+    val findingId: String? = null
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class ArgusViewModel @Inject constructor(
+    app: Application,
+    private val repository: ArgusRepository,
+    private val dao: ArgusDao,
+    private val mediaRepository: MediaRepository,
+    private val exportRepository: InspectionExportRepository,
+    private val savedStateHandle: SavedStateHandle
+) : AndroidViewModel(app) {
+    val packages = repository.packages.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val inspections = repository.inspections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val selectedId = savedStateHandle.getStateFlow<String?>("selectedInspectionId", null)
+    val inspection = selectedId.flatMapLatest { it?.let(dao::inspection) ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val responses = selectedId.flatMapLatest { it?.let(dao::responses) ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val findings = selectedId.flatMapLatest { it?.let(dao::findings) ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val progress = selectedId.flatMapLatest { it?.let(dao::progress) ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val media = selectedId.flatMapLatest { it?.let(dao::mediaForInspection) ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val mutableMessage = MutableStateFlow<String?>(null)
+    val message = mutableMessage.asStateFlow()
+    private val actionMutex = Mutex()
+    private val unsavedAnswers = mutableSetOf<Triple<String, String, String>>()
+    private val mutableSummaryDraft = MutableStateFlow<SummaryDraft?>(null)
+    val summaryDraft = mutableSummaryDraft.asStateFlow()
+    private val mutableSummaryBusy = MutableStateFlow(false)
+    val summaryBusy = mutableSummaryBusy.asStateFlow()
+    private var selectionGeneration = 0
+    private var pendingCompletionId: String? = null
+
+    init {
+        selectedId.value?.let { loadSummary(it) }
+    }
+
+    fun clearMessage() { mutableMessage.value = null }
+    fun select(id: String) {
+        cancelCompletionReview()
+        savedStateHandle["selectedInspectionId"] = id
+        loadSummary(id)
+    }
+
+    private fun loadSummary(id: String) {
+        val generation = ++selectionGeneration
+        mutableSummaryDraft.value = null
+        runAction {
+            val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
+            if (selectedId.value == id && selectionGeneration == generation) {
+                mutableSummaryDraft.value = SummaryDraft(
+                    id, current.overallAssessment, current.requiredFollowUp,
+                    current.overallAssessment, current.requiredFollowUp
+                )
+            }
+        }
+    }
+
+    fun editSummary(assessment: String? = null, followUp: String? = null) {
+        if (mutableSummaryBusy.value) return
+        val draft = mutableSummaryDraft.value ?: return
+        mutableSummaryDraft.value = draft.copy(
+            assessment = assessment ?: draft.assessment,
+            followUp = followUp ?: draft.followUp
+        )
+    }
+
+    private suspend fun persistSummary(draft: SummaryDraft) {
+        if (!draft.dirty) return
+        dao.saveSummaryDraft(
+            draft.inspectionId, draft.assessment, draft.followUp, draft.savedAssessment,
+            draft.savedFollowUp, Instant.now().toString()
+        )
+        if (mutableSummaryDraft.value == draft) {
+            mutableSummaryDraft.value = draft.copy(
+                savedAssessment = draft.assessment, savedFollowUp = draft.followUp
+            )
+        }
+    }
+
+    private fun summaryAction(block: suspend () -> Unit) {
+        if (mutableSummaryBusy.value) return
+        mutableSummaryBusy.value = true
+        runAction {
+            try { block() } finally { mutableSummaryBusy.value = false }
+        }
+    }
+
+    fun saveSummary() {
+        val id = selectedId.value ?: return
+        val generation = selectionGeneration
+        summaryAction {
+            val draft = mutableSummaryDraft.value
+            check(draft != null && draft.inspectionId == id && selectionGeneration == generation) {
+                "Der Entwurf ist nicht mehr ausgewählt."
+            }
+            persistSummary(draft)
+            if (selectedId.value == id && selectionGeneration == generation) {
+                mutableMessage.value = "Entwurf gespeichert."
+            }
+        }
+    }
+
+    fun discardSummary() {
+        if (!mutableSummaryBusy.value) selectedId.value?.let { loadSummary(it) }
+    }
+    fun importZip(uri: Uri) = runAction { repository.importZip(uri); mutableMessage.value = "Paket importiert." }
+    fun importDemo() = runAction { repository.importDemo(); mutableMessage.value = "Demo-Paket importiert." }
+
+    fun start(pkg: ChecklistPackage, data: InspectionStartData, onStarted: () -> Unit) = runAction {
+        val now = Instant.now().toString()
+        val id = UUID.randomUUID().toString()
+        val device = Settings.Secure.getString(getApplication<Application>().contentResolver, Settings.Secure.ANDROID_ID) ?: "unbekannt"
+        val entity = InspectionEntity(
+            id, pkg.packageId, pkg.packageVersion, pkg.checklistId, pkg.checklistVersion,
+            pkg.facilityId, "draft", now, null, data.person, device, BuildConfig.VERSION_NAME,
+            "draft", now, fileNumber = data.fileNumber, reason = data.reason,
+            organisation = data.organisation, operatingState = data.operatingState,
+            operatorRepresentative = data.operatorRepresentative, responsiblePerson = data.responsiblePerson
+        )
+        val initialResponses = pkg.initialResponses().map { (sectionId, answer) ->
+            InspectionResponseEntity(
+                UUID.randomUUID().toString(), id, sectionId, "", answer.questionId, answer.fieldId,
+                answer.valueJson, now, now
+            )
+        }
+        dao.startInspection(entity, initialResponses)
+        select(id)
+        onStarted()
+    }
+
+    fun saveResponse(sectionId: String, questionId: String, fieldId: String, value: String) =
+        saveResponseValue(sectionId, questionId, fieldId, Json.encodeToString(value))
+
+    fun saveResponseValue(sectionId: String, questionId: String, fieldId: String, valueJson: String) {
+        val id = selectedId.value ?: return
+        runAction {
+            val key = Triple(id, questionId, fieldId)
+            try {
+                try {
+                    Json.parseToJsonElement(valueJson)
+                } catch (_: IllegalArgumentException) {
+                    error("Die Antwort enthält ungültige Daten.")
+                }
+                val now = Instant.now().toString()
+                dao.saveAnswer(InspectionResponseEntity(
+                    UUID.randomUUID().toString(), id, sectionId, "", questionId, fieldId,
+                    valueJson, now, now
+                ))
+                unsavedAnswers.remove(key)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                unsavedAnswers.add(key)
+                throw e
+            }
+        }
+    }
+
+    fun saveFinding(
+        category: String,
+        location: String,
+        text: String,
+        operatorStatement: String = "",
+        evidence: String = "",
+        assessment: String = "",
+        actionRequired: String = "",
+        responsiblePerson: String = "",
+        dueDate: String = "",
+        findingId: String = UUID.randomUUID().toString()
+    ) {
+        val id = selectedId.value ?: return
+        runAction {
+            val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
+            dao.saveInspectionFinding(DynamicFindingEntity(
+                findingId, id, null, category, Json.encodeToString(location), text,
+                operatorStatement, evidence, assessment, Json.encodeToString(actionRequired), responsiblePerson,
+                dueDate, Instant.now().toString(), current.createdBy
+            ))
+        }
+    }
+
+    fun confirmSection(sectionId: String, incomplete: Boolean, expectedWarnings: List<String>) {
+        val id = selectedId.value ?: return
+        runAction {
+            check(unsavedAnswers.none { it.first == id }) {
+                "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
+            }
+            dao.confirmInspectionSection(
+                SectionProgressEntity(id, sectionId, if (incomplete) "unvollstaendig" else "bearbeitet"),
+                Instant.now().toString(),
+                expectedWarnings
+            )
+        }
+    }
+
+    fun createCaptureFile(target: MediaTarget, extension: String): Pair<File, Uri> {
+        checkMediaRegistrationAllowed(target)
+        return mediaRepository.createCaptureFile(target.inspectionId, extension)
+    }
+
+    private fun checkMediaRegistrationAllowed(target: MediaTarget) {
+        check(pendingCompletionId != target.inspectionId) {
+            "Der Kontrollabschluss wird geprüft. Medien können derzeit nicht gespeichert werden."
+        }
+    }
+
+    fun importMedia(uri: Uri, target: MediaTarget) {
+        runAction {
+            checkMediaRegistrationAllowed(target)
+            val current = dao.validateMediaTarget(target.inspectionId, target.questionId, target.findingId)
+            mediaRepository.importFromUri(
+                current.inspectionId, uri, target.questionId, target.findingId, current.createdBy, current.deviceId
+            )
+        }
+    }
+
+    fun registerCapturedMedia(file: File, extension: String, target: MediaTarget) {
+        runAction {
+            try {
+                checkMediaRegistrationAllowed(target)
+                val current = dao.validateMediaTarget(target.inspectionId, target.questionId, target.findingId)
+                mediaRepository.registerCapturedFile(
+                    current.inspectionId, file, extension, target.questionId, target.findingId, current.createdBy, current.deviceId
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error("${e.message}\nDie nicht zugeordnete Aufnahme bleibt im App-Speicher.")
+            }
+        }
+    }
+
+    fun cancelCompletionReview() { pendingCompletionId = null }
+
+    fun prepareCompletion(onPrepared: (CompletionReview) -> Unit) {
+        val id = selectedId.value ?: return
+        val generation = selectionGeneration
+        summaryAction {
+            val draft = mutableSummaryDraft.value
+            check(draft != null && draft.inspectionId == id && selectionGeneration == generation) {
+                "Der Entwurf ist nicht mehr ausgewählt."
+            }
+            require(draft.assessment.isNotBlank()) { "Bitte eine Gesamtbewertung auswählen." }
+            check(unsavedAnswers.none { it.first == id }) {
+                "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
+            }
+            persistSummary(draft)
+            val review = dao.reviewCompletion(id, draft.assessment, draft.followUp)
+            if (selectedId.value == id && selectionGeneration == generation) {
+                pendingCompletionId = id
+                onPrepared(review)
+            }
+        }
+    }
+
+    fun completeInspection(review: CompletionReview) {
+        if (mutableSummaryBusy.value) {
+            cancelCompletionReview()
+            mutableMessage.value = "Eine andere Aktion wird noch ausgeführt. Bitte den Abschluss erneut prüfen."
+            return
+        }
+        val id = selectedId.value ?: return
+        val generation = selectionGeneration
+        summaryAction {
+            try {
+                val draft = mutableSummaryDraft.value
+                check(selectionGeneration == generation && draft != null && draft.inspectionId == id &&
+                    !draft.dirty && draft.assessment == review.assessment && draft.followUp == review.followUp) {
+                    "Der Entwurf wurde geändert. Bitte den Abschluss erneut prüfen."
+                }
+                check(unsavedAnswers.none { it.first == id }) {
+                    "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
+                }
+                dao.completeInspection(id, draft.assessment, draft.followUp, Instant.now().toString(), review)
+            } finally {
+                cancelCompletionReview()
+            }
+        }
+    }
+
+    fun exportInspection(uri: Uri) {
+        val id = selectedId.value ?: return
+        runAction {
+            val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
+            check(current.status == "completed") { "Nur abgeschlossene Kontrollen können exportiert werden." }
+            val resolver = getApplication<Application>().contentResolver
+            withContext(Dispatchers.IO) {
+                val directory = File(getApplication<Application>().filesDir, "inspection_exports")
+                check(directory.isDirectory || directory.mkdirs()) { "Das Exportverzeichnis kann nicht erstellt werden." }
+                val staged = File(directory, "${UUID.randomUUID()}.zip")
+                try {
+                    staged.outputStream().use { exportRepository.exportInspection(id, it) }
+                    currentCoroutineContext().ensureActive()
+                    try {
+                        val output = resolver.openOutputStream(uri, "wt")
+                            ?: error("Die Exportdatei kann nicht geöffnet werden.")
+                        output.use { target ->
+                            staged.inputStream().use { input ->
+                                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    target.write(buffer, 0, count)
+                                }
+                            }
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error("Der Export konnte nicht geschrieben werden. Die Zieldatei kann unvollständig sein.")
+                    }
+                } finally {
+                    staged.delete()
+                }
+            }
+            mutableMessage.value = "Kontrolldaten wurden als ZIP exportiert."
+        }
+    }
+
+    private fun runAction(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try { actionMutex.withLock { block() } } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableMessage.value = e.message ?: "Die Aktion ist fehlgeschlagen."
+            }
+        }
+    }
+}

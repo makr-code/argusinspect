@@ -1,0 +1,315 @@
+package de.dataport.argus.data.parser
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class PackageParserTest {
+    private val parser = PackageParser()
+    private val files = mapOf(
+        "manifest.yaml" to "format_version: '1'",
+        "checklist_definition.yaml" to """
+            checklist_id: checklist
+            checklist_version: "1"
+            sections:
+              - id: a
+                title: A
+                questions:
+                  - id: q1
+                    question: Frage?
+                    response_schema: text
+        """.trimIndent(),
+        "form_schema.yaml" to "schemas:\n  text:\n    type: text",
+        "ui_definition.yaml" to "layout: card",
+        "database_contract.yaml" to "version: '1'",
+        "media_contract.yaml" to "version: '1'",
+        "package_data.sql" to """
+            CREATE TABLE package_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE package_answers (
+                question_id TEXT NOT NULL, field_id TEXT NOT NULL, value_json TEXT NOT NULL,
+                PRIMARY KEY (question_id, field_id)
+            );
+            INSERT INTO package_metadata (key, value) VALUES ('package_id', 'test');
+            INSERT INTO package_metadata (key, value) VALUES ('package_version', '1');
+            INSERT INTO package_metadata (key, value) VALUES ('title', 'Test');
+            INSERT INTO package_metadata (key, value) VALUES ('facility_id', 'facility');
+            INSERT INTO package_metadata (key, value) VALUES ('facility_name', 'Anlage');
+            INSERT INTO package_metadata (key, value) VALUES ('location', 'Ort');
+            INSERT INTO package_metadata (key, value) VALUES ('permit_number', 'G1');
+            INSERT INTO package_metadata (key, value) VALUES ('checklist_id', 'checklist');
+            INSERT INTO package_metadata (key, value) VALUES ('checklist_version', '1');
+            INSERT INTO package_answers (question_id, field_id, value_json) VALUES ('q1', 'answer', '"Erfüllt"');
+        """.trimIndent()
+    )
+
+    @Test
+    fun parsesPackage() {
+        val result = parser.parse(files)
+        assertEquals("test", result.packageId)
+        assertEquals("q1", result.sections.single().questions.single().id)
+        assertEquals("\"Erfüllt\"", result.packageAnswers.single().valueJson)
+    }
+
+    @Test
+    fun rejectsMissingFile() {
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files - "media_contract.yaml")
+        }
+    }
+
+    @Test
+    fun rejectsDuplicateIds() {
+        val duplicate = files.getValue("checklist_definition.yaml").replace("id: q1", "id: a")
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("checklist_definition.yaml" to duplicate))
+        }
+    }
+
+    @Test
+    fun rejectsDuplicateYamlMappingKeys() {
+        val definition = files.getValue("checklist_definition.yaml")
+            .replace("question: Frage?", "question: Frage?\n        question: Andere Frage?")
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("checklist_definition.yaml" to definition))
+        }
+        val schema = "schemas:\n  text:\n    type: text\n  text:\n    type: integer"
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("form_schema.yaml" to schema))
+        }
+    }
+
+    @Test
+    fun rejectsDuplicateSqlAnswerKeys() {
+        val sql = files.getValue("package_data.sql") +
+            "\nINSERT INTO package_answers (question_id, field_id, value_json) VALUES ('q1', 'answer', '\"Andere\"');"
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("package_data.sql" to sql))
+        }
+    }
+
+    @Test
+    fun rejectsUnknownSchema() {
+        val invalid = files.getValue("checklist_definition.yaml").replace("response_schema: text", "response_schema: missing")
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("checklist_definition.yaml" to invalid))
+        }
+    }
+
+    @Test
+    fun rejectsMalformedOrNonMappingContractDocuments() {
+        listOf("ui_definition.yaml", "database_contract.yaml", "media_contract.yaml").forEach { name ->
+            assertThrows(PackageImportException::class.java) {
+                parser.parse(files + (name to "broken: ["))
+            }
+            assertThrows(PackageImportException::class.java) {
+                parser.parse(files + (name to "- not a mapping"))
+            }
+        }
+    }
+
+    @Test
+    fun rejectsMissingOrDuplicateOptionsForChoiceFields() {
+        listOf(
+            "schemas:\n  text:\n    type: radio",
+            "schemas:\n  text:\n    type: dropdown\n    options: [A, A]",
+            "schemas:\n  text:\n    type: checkbox_group\n    options: invalid"
+        ).forEach { schema ->
+            assertThrows(PackageImportException::class.java) {
+                parser.parse(files + ("form_schema.yaml" to schema))
+            }
+        }
+    }
+
+    @Test
+    fun rejectsUnknownFollowUpAndMalformedRequiredFlag() {
+        val definition = files.getValue("checklist_definition.yaml")
+        val invalidFollowUp = definition.replace(
+            "response_schema: text", "response_schema: text\n        follow_up_schema: missing"
+        )
+        val invalidRequired = definition.replace(
+            "response_schema: text", "response_schema: text\n        required: 'yes'"
+        )
+        val invalidFollowUpType = definition.replace(
+            "response_schema: text", "response_schema: text\n        follow_up_schema: 123"
+        )
+        listOf(invalidFollowUp, invalidFollowUpType, invalidRequired).forEach {
+            assertThrows(PackageImportException::class.java) {
+                parser.parse(files + ("checklist_definition.yaml" to it))
+            }
+        }
+    }
+
+    @Test
+    fun rejectsExecutableSqlStatements() {
+        val unsafe = files.getValue("package_data.sql") + "\nDROP TABLE package_metadata;"
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("package_data.sql" to unsafe))
+        }
+    }
+
+    @Test
+    fun rejectsMissingSqlMetadata() {
+        val incomplete = files.getValue("package_data.sql").replace(
+            "INSERT INTO package_metadata (key, value) VALUES ('permit_number', 'G1');\n", ""
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("package_data.sql" to incomplete))
+        }
+    }
+
+    @Test
+    fun rejectsChecklistIdentityMismatchBetweenYamlAndSql() {
+        val mismatched = files.getValue("package_data.sql").replace(
+            "VALUES ('checklist_id', 'checklist')",
+            "VALUES ('checklist_id', 'other-checklist')"
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("package_data.sql" to mismatched))
+        }
+    }
+
+    @Test
+    fun rejectsZipTraversal() {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { zip ->
+            zip.putNextEntry(ZipEntry("../manifest.yaml"))
+            zip.write("invalid".toByteArray())
+            zip.closeEntry()
+        }
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(bytes.toByteArray()))
+        }
+    }
+
+    @Test
+    fun rejectsExecutableMediaInZip() {
+        val bytes = archive(files + ("media/helper.exe" to "MZ-not-a-picture"))
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(bytes))
+        }
+    }
+
+    @Test
+    fun acceptsAllowlistedImageAndRejectsRenamedExecutable() {
+        val valid = archive(files, mapOf("photo.jpg" to byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0)))
+        val target = Files.createTempDirectory("argus-media-test").toFile()
+        try {
+            val result = parser.readZip(ByteArrayInputStream(valid), target)
+            assertEquals("image/jpeg", result.packagedMedia.single().mediaType)
+            assertEquals(1, target.listFiles()?.size)
+        } finally {
+            target.deleteRecursively()
+        }
+
+        val disguised = archive(files, mapOf("helper.jpg" to "MZ-not-a-picture".toByteArray()))
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(disguised))
+        }
+    }
+
+    @Test
+    fun acceptsExplicitMediaDirectoryButRejectsNestedDirectories() {
+        fun zipWithDirectory(directory: String): ByteArray {
+            val output = ByteArrayOutputStream()
+            ZipOutputStream(output).use { zip ->
+                files.forEach { (name, value) ->
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(value.toByteArray())
+                    zip.closeEntry()
+                }
+                zip.putNextEntry(ZipEntry(directory))
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("media/photo.jpg"))
+                zip.write(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0))
+                zip.closeEntry()
+            }
+            return output.toByteArray()
+        }
+        assertEquals(1, parser.readZip(ByteArrayInputStream(zipWithDirectory("media/"))).packagedMedia.size)
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(zipWithDirectory("media/nested/")))
+        }
+    }
+
+    @Test
+    fun rejectsTextMediaWithInvalidUtf8OrLateNul() {
+        val invalidUtf8 = archive(
+            files,
+            mapOf("note.txt" to (ByteArray(4096) { 'a'.code.toByte() } + byteArrayOf(0xc3.toByte(), 0x28)))
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(invalidUtf8))
+        }
+
+        val lateNul = archive(files, mapOf("note.csv" to (ByteArray(4096) { 'a'.code.toByte() } + byteArrayOf(0))))
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(lateNul))
+        }
+    }
+
+    @Test
+    fun rejectsExecutableHeaderAndControlCharactersInTextMedia() {
+        listOf(
+            "MZ executable".toByteArray(),
+            "text\u0001payload".toByteArray()
+        ).forEach { content ->
+            assertThrows(PackageImportException::class.java) {
+                parser.readZip(ByteArrayInputStream(archive(files, mapOf("note.txt" to content))))
+            }
+        }
+    }
+
+    @Test
+    fun parsesLongSqlValuesWithoutStackOverflow() {
+        val longValue = "a".repeat(100_000)
+        val sql = files.getValue("package_data.sql")
+            .replace("('title', 'Test')", "('title', '$longValue')")
+        assertEquals(longValue, parser.parse(files + ("package_data.sql" to sql)).title)
+    }
+
+    @Test
+    fun preservesExistingMediaDirectoryContentsWhenImportFails() {
+        val target = Files.createTempDirectory("argus-media-test").toFile()
+        val existing = File(target, "keep.txt").apply { writeText("keep") }
+        try {
+            val invalidPackage = files + (
+                "package_data.sql" to files.getValue("package_data.sql") + "\nDROP TABLE package_metadata;"
+            )
+            assertThrows(PackageImportException::class.java) {
+                parser.readZip(
+                    ByteArrayInputStream(archive(invalidPackage, mapOf("photo.jpg" to byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0)))),
+                    target
+                )
+            }
+            assertTrue(existing.exists())
+            assertEquals("keep", existing.readText())
+            assertEquals(listOf(existing), target.listFiles()?.toList())
+        } finally {
+            target.deleteRecursively()
+        }
+    }
+
+    private fun archive(textFiles: Map<String, String>, media: Map<String, ByteArray> = emptyMap()): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { zip ->
+            textFiles.forEach { (name, value) ->
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(value.toByteArray())
+                zip.closeEntry()
+            }
+            media.forEach { (name, value) ->
+                zip.putNextEntry(ZipEntry("media/$name"))
+                zip.write(value)
+                zip.closeEntry()
+            }
+        }
+        return bytes.toByteArray()
+    }
+}
