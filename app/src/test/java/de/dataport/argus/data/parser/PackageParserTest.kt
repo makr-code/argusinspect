@@ -81,6 +81,50 @@ class PackageParserTest {
     }
 
     @Test
+    fun rejectsMalformedOrNonMappingContractDocuments() {
+        listOf("ui_definition.yaml", "database_contract.yaml", "media_contract.yaml").forEach { name ->
+            assertThrows(PackageImportException::class.java) {
+                parser.parse(files + (name to "broken: ["))
+            }
+            assertThrows(PackageImportException::class.java) {
+                parser.parse(files + (name to "- not a mapping"))
+            }
+        }
+    }
+
+    @Test
+    fun rejectsMissingOrDuplicateOptionsForChoiceFields() {
+        listOf(
+            "schemas:\n  text:\n    type: radio",
+            "schemas:\n  text:\n    type: dropdown\n    options: [A, A]",
+            "schemas:\n  text:\n    type: checkbox_group\n    options: invalid"
+        ).forEach { schema ->
+            assertThrows(PackageImportException::class.java) {
+                parser.parse(files + ("form_schema.yaml" to schema))
+            }
+        }
+    }
+
+    @Test
+    fun rejectsUnknownFollowUpAndMalformedRequiredFlag() {
+        val definition = files.getValue("checklist_definition.yaml")
+        val invalidFollowUp = definition.replace(
+            "response_schema: text", "response_schema: text\n        follow_up_schema: missing"
+        )
+        val invalidRequired = definition.replace(
+            "response_schema: text", "response_schema: text\n        required: 'yes'"
+        )
+        val invalidFollowUpType = definition.replace(
+            "response_schema: text", "response_schema: text\n        follow_up_schema: 123"
+        )
+        listOf(invalidFollowUp, invalidFollowUpType, invalidRequired).forEach {
+            assertThrows(PackageImportException::class.java) {
+                parser.parse(files + ("checklist_definition.yaml" to it))
+            }
+        }
+    }
+
+    @Test
     fun rejectsExecutableSqlStatements() {
         val unsafe = files.getValue("package_data.sql") + "\nDROP TABLE package_metadata;"
         assertThrows(PackageImportException::class.java) {
@@ -149,6 +193,30 @@ class PackageParserTest {
     }
 
     @Test
+    fun acceptsExplicitMediaDirectoryButRejectsNestedDirectories() {
+        fun zipWithDirectory(directory: String): ByteArray {
+            val output = ByteArrayOutputStream()
+            ZipOutputStream(output).use { zip ->
+                files.forEach { (name, value) ->
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(value.toByteArray())
+                    zip.closeEntry()
+                }
+                zip.putNextEntry(ZipEntry(directory))
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("media/photo.jpg"))
+                zip.write(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0))
+                zip.closeEntry()
+            }
+            return output.toByteArray()
+        }
+        assertEquals(1, parser.readZip(ByteArrayInputStream(zipWithDirectory("media/"))).packagedMedia.size)
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(zipWithDirectory("media/nested/")))
+        }
+    }
+
+    @Test
     fun rejectsTextMediaWithInvalidUtf8OrLateNul() {
         val invalidUtf8 = archive(
             files,
@@ -162,6 +230,26 @@ class PackageParserTest {
         assertThrows(PackageImportException::class.java) {
             parser.readZip(ByteArrayInputStream(lateNul))
         }
+    }
+
+    @Test
+    fun rejectsExecutableHeaderAndControlCharactersInTextMedia() {
+        listOf(
+            "MZ executable".toByteArray(),
+            "text\u0001payload".toByteArray()
+        ).forEach { content ->
+            assertThrows(PackageImportException::class.java) {
+                parser.readZip(ByteArrayInputStream(archive(files, mapOf("note.txt" to content))))
+            }
+        }
+    }
+
+    @Test
+    fun parsesLongSqlValuesWithoutStackOverflow() {
+        val longValue = "a".repeat(100_000)
+        val sql = files.getValue("package_data.sql")
+            .replace("('title', 'Test')", "('title', '$longValue')")
+        assertEquals(longValue, parser.parse(files + ("package_data.sql" to sql)).title)
     }
 
     @Test

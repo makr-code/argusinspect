@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import de.dataport.argus.BuildConfig
 import de.dataport.argus.data.local.ArgusDao
+import de.dataport.argus.data.local.CompletionReview
 import de.dataport.argus.data.local.DynamicFindingEntity
 import de.dataport.argus.data.local.InspectionEntity
 import de.dataport.argus.data.local.InspectionResponseEntity
@@ -22,6 +23,9 @@ import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,6 +35,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -69,6 +74,7 @@ class ArgusViewModel @Inject constructor(
     private val mutableMessage = MutableStateFlow<String?>(null)
     val message = mutableMessage.asStateFlow()
     private val actionMutex = Mutex()
+    private val unsavedAnswers = mutableSetOf<Triple<String, String, String>>()
 
     fun clearMessage() { mutableMessage.value = null }
     fun select(id: String) { selectedId.value = id }
@@ -103,17 +109,25 @@ class ArgusViewModel @Inject constructor(
     fun saveResponseValue(sectionId: String, questionId: String, fieldId: String, valueJson: String) {
         val id = selectedId.value ?: return
         runAction {
+            val key = Triple(id, questionId, fieldId)
             try {
-                Json.parseToJsonElement(valueJson)
-            } catch (_: Exception) {
-                mutableMessage.value = "Die Antwort enthält ungültige Daten."
-                return@runAction
+                try {
+                    Json.parseToJsonElement(valueJson)
+                } catch (_: IllegalArgumentException) {
+                    error("Die Antwort enthält ungültige Daten.")
+                }
+                val now = Instant.now().toString()
+                dao.saveAnswer(InspectionResponseEntity(
+                    UUID.randomUUID().toString(), id, sectionId, "", questionId, fieldId,
+                    valueJson, now, now
+                ))
+                unsavedAnswers.remove(key)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                unsavedAnswers.add(key)
+                throw e
             }
-            val now = Instant.now().toString()
-            dao.saveAnswer(InspectionResponseEntity(
-                UUID.randomUUID().toString(), id, sectionId, "", questionId, fieldId,
-                valueJson, now, now
-            ))
         }
     }
 
@@ -140,12 +154,16 @@ class ArgusViewModel @Inject constructor(
         }
     }
 
-    fun confirmSection(sectionId: String, incomplete: Boolean) {
+    fun confirmSection(sectionId: String, incomplete: Boolean, expectedWarnings: List<String>) {
         val id = selectedId.value ?: return
         runAction {
+            check(unsavedAnswers.none { it.first == id }) {
+                "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
+            }
             dao.confirmInspectionSection(
                 SectionProgressEntity(id, sectionId, if (incomplete) "unvollstaendig" else "bearbeitet"),
-                Instant.now().toString()
+                Instant.now().toString(),
+                expectedWarnings
             )
         }
     }
@@ -175,13 +193,25 @@ class ArgusViewModel @Inject constructor(
         }
     }
 
-    fun completeInspection(assessment: String, requiredFollowUp: String) {
+    fun prepareCompletion(assessment: String, requiredFollowUp: String, onPrepared: (CompletionReview) -> Unit) {
         val id = selectedId.value ?: return
         runAction {
             require(assessment.isNotBlank()) { "Bitte eine Gesamtbewertung auswählen." }
-            check(dao.completeInspection(id, assessment, requiredFollowUp, Instant.now().toString()) == 1) {
-                "Die Kontrolle wurde bereits abgeschlossen oder nicht gefunden."
+            check(unsavedAnswers.none { it.first == id }) {
+                "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
             }
+            val review = dao.reviewCompletion(id, assessment, requiredFollowUp)
+            if (selectedId.value == id) onPrepared(review)
+        }
+    }
+
+    fun completeInspection(assessment: String, requiredFollowUp: String, review: CompletionReview) {
+        val id = selectedId.value ?: return
+        runAction {
+            check(unsavedAnswers.none { it.first == id }) {
+                "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
+            }
+            dao.completeInspection(id, assessment, requiredFollowUp, Instant.now().toString(), review)
         }
     }
 
@@ -191,15 +221,37 @@ class ArgusViewModel @Inject constructor(
             val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
             check(current.status == "completed") { "Nur abgeschlossene Kontrollen können exportiert werden." }
             val resolver = getApplication<Application>().contentResolver
-            try {
-                val output = resolver.openOutputStream(uri, "wt")
-                    ?: error("Die Exportdatei kann nicht geöffnet werden.")
-                output.use { exportRepository.exportInspection(id, it) }
-                mutableMessage.value = "Kontrolldaten wurden als ZIP exportiert."
-            } catch (e: Exception) {
-                runCatching { resolver.delete(uri, null, null) }
-                throw e
+            withContext(Dispatchers.IO) {
+                val directory = File(getApplication<Application>().filesDir, "inspection_exports")
+                check(directory.isDirectory || directory.mkdirs()) { "Das Exportverzeichnis kann nicht erstellt werden." }
+                val staged = File(directory, "${UUID.randomUUID()}.zip")
+                try {
+                    staged.outputStream().use { exportRepository.exportInspection(id, it) }
+                    currentCoroutineContext().ensureActive()
+                    try {
+                        val output = resolver.openOutputStream(uri, "wt")
+                            ?: error("Die Exportdatei kann nicht geöffnet werden.")
+                        output.use { target ->
+                            staged.inputStream().use { input ->
+                                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    target.write(buffer, 0, count)
+                                }
+                            }
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error("Der Export konnte nicht geschrieben werden. Die Zieldatei kann unvollständig sein.")
+                    }
+                } finally {
+                    staged.delete()
+                }
             }
+            mutableMessage.value = "Kontrolldaten wurden als ZIP exportiert."
         }
     }
 

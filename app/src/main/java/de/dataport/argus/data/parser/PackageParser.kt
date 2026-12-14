@@ -49,13 +49,22 @@ class PackageParser @Inject constructor() {
         val media = mutableListOf<PackageMedia>()
         val createdMediaFiles = mutableListOf<File>()
         var archiveSize = 0L
+        var mediaDirectoryEntrySeen = false
         try {
             ZipInputStream(input).use { zip ->
                 var count = 0
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     if (++count > MAX_ENTRIES) throw PackageImportException("Das ZIP enthält zu viele Einträge.")
-                    if (entry.isDirectory) throw PackageImportException("Ordner dürfen nicht direkt im ZIP enthalten sein.")
+                    if (entry.isDirectory) {
+                        if (entry.name != "media/" || mediaDirectoryEntrySeen) {
+                            throw PackageImportException("Der Ordner im ZIP ist nicht zulässig.")
+                        }
+                        if (zip.read() != -1) throw PackageImportException("Der Medieneintrag muss leer sein.")
+                        mediaDirectoryEntrySeen = true
+                        zip.closeEntry()
+                        continue
+                    }
                     val isMedia = entry.name.startsWith("media/")
                     if (!isMedia && entry.name !in requiredFiles) {
                         throw PackageImportException("Das ZIP enthält einen unbekannten Eintrag.")
@@ -142,10 +151,15 @@ class PackageParser @Inject constructor() {
         private var continuationBytes = 0
         private var nextByteMin = 0x80
         private var nextByteMax = 0xbf
+        private var position = 0
+        private var startsWithM = false
 
         fun accept(bytes: ByteArray, count: Int) {
             for (index in 0 until count) {
                 val value = bytes[index].toInt() and 0xff
+                if (position == 0) startsWithM = value == 'M'.code
+                if (position == 1 && startsWithM && value == 'Z'.code) invalid()
+                position++
                 if (continuationBytes > 0) {
                     if (value !in nextByteMin..nextByteMax) invalid()
                     continuationBytes--
@@ -153,7 +167,7 @@ class PackageParser @Inject constructor() {
                     nextByteMax = 0xbf
                 } else {
                     when (value) {
-                        in 0x01..0x7f -> Unit
+                        0x09, 0x0a, 0x0d, in 0x20..0x7e -> Unit
                         0xc2..0xdf -> continuationBytes = 1
                         0xe0 -> {
                             continuationBytes = 2
@@ -184,7 +198,7 @@ class PackageParser @Inject constructor() {
         }
 
         private fun invalid(): Nothing =
-            throw PackageImportException("Eine Textmediendatei enthält ungültiges UTF-8 oder NUL-Bytes.")
+            throw PackageImportException("Eine Textmediendatei enthält ungültiges UTF-8 oder nicht zugelassene Daten.")
     }
 
     private fun copyEntry(
@@ -280,6 +294,9 @@ class PackageParser @Inject constructor() {
             }
             val definition = document("checklist_definition.yaml")
             val schema = document("form_schema.yaml")
+            document("ui_definition.yaml")
+            document("database_contract.yaml")
+            document("media_contract.yaml")
             val ui = files.getValue("ui_definition.yaml")
             val databaseContract = files.getValue("database_contract.yaml")
             val mediaContract = files.getValue("media_contract.yaml")
@@ -298,11 +315,22 @@ class PackageParser @Inject constructor() {
                         "radio", "dropdown", "media_collection", "media_reference", "location"
                     )
                 ) throw PackageImportException("Unbekannter Feldtyp '$type'.")
+                val options = when (val rawOptions = field["options"]) {
+                    null -> emptyList()
+                    is List<*> -> rawOptions.map {
+                        (it as? String)?.takeIf(String::isNotBlank)
+                            ?: throw PackageImportException("Ungültige Antwortoption in '$id'.")
+                    }
+                    else -> throw PackageImportException("Ungültige Antwortoptionen in '$id'.")
+                }
+                if (type in setOf("radio", "dropdown", "checkbox_group") && options.isEmpty()) {
+                    throw PackageImportException("Antwortoptionen für '$id' fehlen.")
+                }
+                if (options.distinct().size != options.size) {
+                    throw PackageImportException("Doppelte Antwortoption in '$id'.")
+                }
                 id to FieldSchema(
-                    type, field.optional("label"),
-                    (field["options"] as? List<*>)?.map {
-                        it as? String ?: throw PackageImportException("Ungültige Antwortoption in '$id'.")
-                    } ?: emptyList()
+                    type, field.optional("label"), options
                 )
             }?.toMap() ?: throw PackageImportException("Formularschemas fehlen.")
             val ids = mutableSetOf<String>()
@@ -315,16 +343,34 @@ class PackageParser @Inject constructor() {
                     val questionId = question.required("id").also(::unique)
                     val schemaId = question.required("response_schema")
                     if (schemaId !in schemas) throw PackageImportException("Unbekanntes Antwortschema: $schemaId")
+                    val followUpSchema = when (val value = question["follow_up_schema"]) {
+                        null -> ""
+                        is String -> value
+                        else -> throw PackageImportException("Ungültiges Folgeschema bei '$questionId'.")
+                    }
+                    if (followUpSchema.isNotEmpty() && followUpSchema !in schemas) {
+                        throw PackageImportException("Unbekanntes Folgeschema: $followUpSchema")
+                    }
+                    val required = when (val rawRequired = question["required"]) {
+                        null -> false
+                        is Boolean -> rawRequired
+                        else -> throw PackageImportException("Ungültiger Pflichtfeldstatus bei '$questionId'.")
+                    }
+                    val references = when (val rawReferences = question["legal_reference"]) {
+                        null -> emptyList()
+                        is List<*> -> rawReferences.map {
+                            it as? String ?: throw PackageImportException("Ungültiger Rechtsbezug.")
+                        }
+                        else -> throw PackageImportException("Ungültiger Rechtsbezug bei '$questionId'.")
+                    }
                     Question(
                         id = questionId,
                         question = question.required("question"),
                         authorityData = question.optional("authority_data"),
-                        legalReferences = (question["legal_reference"] as? List<*>)?.map {
-                            it as? String ?: throw PackageImportException("Ungültiger Rechtsbezug.")
-                        } ?: emptyList(),
+                        legalReferences = references,
                         responseSchema = schemaId,
-                        followUpSchema = question.optional("follow_up_schema"),
-                        required = question["required"] as? Boolean ?: false
+                        followUpSchema = followUpSchema,
+                        required = required
                     )
                 })
             }
@@ -372,7 +418,7 @@ class PackageParser @Inject constructor() {
         val createAnswers = Regex(
             """(?is)^CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+package_answers\s*\(\s*question_id\s+TEXT\s+NOT\s+NULL\s*,\s*field_id\s+TEXT\s+NOT\s+NULL\s*,\s*value_json\s+TEXT\s+NOT\s+NULL\s*,\s*PRIMARY\s+KEY\s*\(\s*question_id\s*,\s*field_id\s*\)\s*\)$"""
         )
-        val literal = """'((?:''|[^'])*)'"""
+        val literal = """'((?:''|[^'])*+)'"""
         val insertMetadata = Regex("""(?is)^INSERT\s+INTO\s+package_metadata\s*\(\s*key\s*,\s*value\s*\)\s*VALUES\s*\(\s*$literal\s*,\s*$literal\s*\)$""")
         val insertAnswer = Regex("""(?is)^INSERT\s+INTO\s+package_answers\s*\(\s*question_id\s*,\s*field_id\s*,\s*value_json\s*\)\s*VALUES\s*\(\s*$literal\s*,\s*$literal\s*,\s*$literal\s*\)$""")
         for (statement in statements) {

@@ -49,6 +49,8 @@ class InspectionExportRepositoryTest {
         val pdf = mediaFormat(media.copy(fileName = "document.pdf", mediaType = "application/pdf"))
         assertTrue(pdf.matches("%PDF-1.7".toByteArray()))
         assertFalse(pdf.matches("MZ executable".toByteArray()))
+        val text = mediaFormat(media.copy(fileName = "notes.txt", mediaType = "text/plain"))
+        assertFalse(text.matches("MZ payload".toByteArray()))
     }
 
     @Test
@@ -63,5 +65,15 @@ class InspectionExportRepositoryTest {
         assertTrue(runCatching {
             ExportTextValidator().apply { accept(byteArrayOf(0xc3.toByte()), 1); finish() }
         }.isFailure)
+        assertTrue(runCatching { ExportTextValidator().accept(byteArrayOf(0xc2.toByte(), 0x85.toByte()), 2) }.isFailure)
+    }
+
+    @Test
+    fun verifiesStoredMediaChecksumsWhenPresent() {
+        val checksum = "a".repeat(64)
+        assertTrue(checksumMatches(null, checksum))
+        assertTrue(checksumMatches(checksum.uppercase(), checksum))
+        assertFalse(checksumMatches("invalid", checksum))
+        assertFalse(checksumMatches("b".repeat(64), checksum))
     }
 }

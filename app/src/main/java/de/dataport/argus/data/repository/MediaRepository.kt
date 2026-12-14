@@ -32,8 +32,7 @@ class MediaRepository @Inject constructor(
 
     fun createCaptureFile(inspectionId: String, extension: String): Pair<File, Uri> {
         require(extension in setOf("jpg", "mp4", "m4a")) { "Dieses Aufnahmeformat ist nicht zugelassen." }
-        val directory = File(context.filesDir, "media/$inspectionId")
-        if (!directory.exists() && !directory.mkdirs()) error("Der Medienordner kann nicht erstellt werden.")
+        val directory = mediaDirectory(inspectionId, create = true)
         val file = File(directory, "${UUID.randomUUID()}.$extension")
         return file to FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     }
@@ -51,8 +50,7 @@ class MediaRepository @Inject constructor(
             ?: "Anlage"
         val extension = displayName.substringAfterLast('.', "").lowercase()
         val mime = allowedTypes[extension] ?: error("Dieses Dateiformat ist nicht zugelassen.")
-        val directory = File(context.filesDir, "media/$inspectionId")
-        if (!directory.exists() && !directory.mkdirs()) error("Der Medienordner kann nicht erstellt werden.")
+        val directory = mediaDirectory(inspectionId, create = true)
         val file = File(directory, "${UUID.randomUUID()}.$extension")
         var persisted = false
         try {
@@ -64,8 +62,10 @@ class MediaRepository @Inject constructor(
                 file.outputStream().use { output ->
                     val buffer = ByteArray(8192)
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val read = stream.read(buffer)
                         if (read == -1) break
+                        if (read == 0) error("Die Datei kann nicht gelesen werden.")
                         size += read
                         if (size > MAX_FILE_SIZE) error("Die Datei ist größer als 50 MB.")
                         if (header.size() < 32) header.write(buffer, 0, minOf(read, 32 - header.size()))
@@ -76,17 +76,19 @@ class MediaRepository @Inject constructor(
             }
             if (size == 0L) error("Leere Dateien sind nicht zulässig.")
             if (!isSafeMedia(extension, header.toByteArray())) error("Der Dateiinhalt stimmt nicht mit dem Format überein.")
-            if (extension in setOf("txt", "csv") && !file.inputStream().use(TextMediaValidator::isValid)) {
-                error("Die Textdatei enthält ungültige oder nicht zugelassene Daten.")
+            if (extension in setOf("txt", "csv")) {
+                val coroutineContext = currentCoroutineContext()
+                if (!file.inputStream().use { TextMediaValidator.isValid(it) { coroutineContext.ensureActive() } }) {
+                    error("Die Textdatei enthält ungültige oder nicht zugelassene Daten.")
+                }
             }
             currentCoroutineContext().ensureActive()
             withContext(NonCancellable) {
                 persist(inspectionId, file, mime, questionId, findingId, capturedBy, deviceId, digest.digest().toHex())
                 persisted = true
             }
-        } catch (e: Exception) {
+        } finally {
             if (!persisted) file.delete()
-            throw e
         }
     }
 
@@ -100,48 +102,61 @@ class MediaRepository @Inject constructor(
         deviceId: String
     ) = withContext(Dispatchers.IO) {
         val mime = allowedTypes[extension] ?: error("Dieses Aufnahmeformat ist nicht zugelassen.")
-        val directory = File(context.filesDir, "media/$inspectionId").canonicalFile
+        val directory = mediaDirectory(inspectionId, create = true)
         require(file.canonicalFile.parentFile == directory) {
             "Die Aufnahme gehört nicht zur ausgewählten Kontrolle."
         }
-        if (file.length() !in 1..MAX_FILE_SIZE) {
-            file.delete()
-            error("Die Aufnahme ist leer oder größer als 50 MB.")
-        }
-        val header = file.inputStream().use { input ->
-            val bytes = ByteArray(32)
-            var count = 0
-            while (count < bytes.size) {
-                val read = input.read(bytes, count, bytes.size - count)
-                if (read < 0) break
-                count += read
-            }
-            bytes.copyOf(count)
-        }
-        if (!isSafeMedia(extension, header)) {
-            file.delete()
-            error("Die Aufnahme hat kein gültiges Dateiformat.")
-        }
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { stream ->
-            val buffer = ByteArray(8192)
-            while (true) {
-                val read = stream.read(buffer)
-                if (read == -1) break
-                digest.update(buffer, 0, read)
-            }
-        }
         var persisted = false
         try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val header = ByteArray(32)
+            var headerSize = 0
+            var size = 0L
+            file.inputStream().use { stream ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) error("Die Aufnahme kann nicht gelesen werden.")
+                    size += read
+                    if (size > MAX_FILE_SIZE) error("Die Aufnahme ist leer oder größer als 50 MB.")
+                    if (headerSize < header.size) {
+                        val count = minOf(read, header.size - headerSize)
+                        buffer.copyInto(header, headerSize, 0, count)
+                        headerSize += count
+                    }
+                    digest.update(buffer, 0, read)
+                }
+            }
+            if (size == 0L) error("Die Aufnahme ist leer oder größer als 50 MB.")
+            if (!isSafeMedia(extension, header.copyOf(headerSize))) {
+                error("Die Aufnahme hat kein gültiges Dateiformat.")
+            }
             currentCoroutineContext().ensureActive()
             withContext(NonCancellable) {
                 persist(inspectionId, file, mime, questionId, findingId, capturedBy, deviceId, digest.digest().toHex())
                 persisted = true
             }
-        } catch (e: Exception) {
+        } finally {
             if (!persisted) file.delete()
-            throw e
         }
+    }
+
+    private fun mediaDirectory(inspectionId: String, create: Boolean): File {
+        val mediaPath = File(context.filesDir, "media")
+        if (create && !mediaPath.exists() && !mediaPath.mkdirs()) {
+            error("Der Medienordner kann nicht erstellt werden.")
+        }
+        val root = mediaPath.canonicalFile
+        require(root.isDirectory || create) { "Der Medienordner kann nicht erstellt werden." }
+        val directory = File(root, inspectionId).canonicalFile
+        require(directory.parentFile == root && directory.name == inspectionId) { "Ungültiger Kontrollordner." }
+        if (create && !directory.exists() && !directory.mkdirs()) {
+            error("Der Medienordner kann nicht erstellt werden.")
+        }
+        require(directory.isDirectory) { "Der Medienordner kann nicht erstellt werden." }
+        return directory
     }
 
     private suspend fun persist(

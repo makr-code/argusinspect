@@ -53,6 +53,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import de.dataport.argus.data.local.InspectionResponseEntity
 import de.dataport.argus.data.local.MediaAttachmentEntity
+import de.dataport.argus.data.local.CompletionReview
 import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.InspectionValidation
 import de.dataport.argus.domain.model.Question
@@ -95,7 +96,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
     var recordingVoice by remember { mutableStateOf(false) }
     var pendingVoiceMediaFileName by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingVoiceMediaInspectionId by rememberSaveable { mutableStateOf<String?>(null) }
-    var finishWarnings by remember { mutableStateOf<List<String>?>(null) }
+    var completionReview by remember { mutableStateOf<CompletionReview?>(null) }
     var assessment by rememberSaveable { mutableStateOf("") }
     var followUp by rememberSaveable { mutableStateOf("") }
     var requestedInspectionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -278,7 +279,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             StartDialog(pkg.title, onDismiss = { pendingPackage = null }) { data ->
                 assessment = ""
                 followUp = ""
-                            finishWarnings = null
+                completionReview = null
                 inspectionBeforeStart = requestedInspectionId
                 waitingForStartedInspection = true
                 vm.start(pkg, data) { nav.navigate("inspection") }
@@ -292,18 +293,18 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                 findingDialog = false
             }
         )
-        if (finishWarnings != null) AlertDialog(
-            onDismissRequest = { finishWarnings = null },
+        completionReview?.let { review -> AlertDialog(
+            onDismissRequest = { completionReview = null },
             title = { Text("Kontrolle abschließen") },
-            text = { Text(finishWarnings.orEmpty().joinToString("\n").ifBlank { "Die Kontrolle wird abgeschlossen." }) },
+            text = { Text(review.warnings.joinToString("\n").ifBlank { "Die Kontrolle wird abgeschlossen." }) },
             confirmButton = {
                 TextButton(onClick = {
-                    vm.completeInspection(assessment, followUp)
-                    finishWarnings = null
-                }) { Text("Trotzdem abschließen") }
+                    vm.completeInspection(review.assessment, review.followUp, review)
+                    completionReview = null
+                }) { Text(if (review.warnings.isEmpty()) "Abschließen" else "Trotzdem abschließen") }
             },
-            dismissButton = { TextButton(onClick = { finishWarnings = null }) { Text("Zurück") } }
-        )
+            dismissButton = { TextButton(onClick = { completionReview = null }) { Text("Zurück") } }
+        ) }
         NavHost(navController = nav, startDestination = "home") {
             composable("home") {
                 Page("ARGUS") {
@@ -348,7 +349,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                             requestedInspectionId = item.inspectionId
                             inspectionBeforeStart = null
                             waitingForStartedInspection = false
-                                    finishWarnings = null
+                            completionReview = null
                             vm.select(item.inspectionId)
                             assessment = item.overallAssessment
                             followUp = item.requiredFollowUp
@@ -405,12 +406,12 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                                         section.questions,
                                         responses,
                                         media,
-                                        selectedPackage.schemas.mapValues { it.value.type }
+                                        selectedPackage.schemas
                                     )
                                     warnings.forEach { Text("• $it", color = MaterialTheme.colorScheme.error) }
                                     Button(
                                         enabled = !readOnly,
-                                        onClick = { vm.confirmSection(section.id, warnings.isNotEmpty()) }
+                                        onClick = { vm.confirmSection(section.id, warnings.isNotEmpty(), warnings) }
                                     ) {
                                         Text(if (warnings.isNotEmpty()) "Abschnitt als unvollständig markieren" else "Abschnitt als bearbeitet markieren")
                                     }
@@ -495,8 +496,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                     Button(
                         enabled = !readOnly && assessment.isNotBlank() && !recordingVoice && !voiceRegistrationPending,
                         onClick = {
-                            finishWarnings = completionWarnings(selectedPackage, responses, media)
-                                .ifEmpty { listOf("Kontrolle und Gesamtbewertung abschließen?") }
+                            vm.prepareCompletion(assessment, followUp) { review -> completionReview = review }
                         }
                     ) { Text("Kontrolle abschließen") }
                     TextButton(onClick = { nav.popBackStack() }) { Text("Zurück") }
@@ -656,25 +656,16 @@ private fun sectionWarnings(
     questions: List<Question>,
     responses: List<InspectionResponseEntity>,
     media: List<MediaAttachmentEntity>,
-    schemaTypes: Map<String, String>
+    schemas: Map<String, de.dataport.argus.domain.model.FieldSchema>
 ): List<String> {
     val questionIdsWithMedia = media.mapNotNull { it.questionId }.toSet()
     val answerMap = responses.groupBy { it.questionId }.mapValues { (_, fields) ->
         fields.associate { response ->
-            response.fieldId to responseValue(responses, response.questionId, response.fieldId)
+            response.fieldId to response.valueJson
         }
     }
-    return InspectionValidation.sectionWarnings(questions, answerMap, questionIdsWithMedia, schemaTypes)
+    return InspectionValidation.persistedSectionWarnings(questions, answerMap, questionIdsWithMedia, schemas)
 }
-
-private fun completionWarnings(
-    checklist: ChecklistPackage?,
-    responses: List<InspectionResponseEntity>,
-    media: List<MediaAttachmentEntity>
-): List<String> = checklist?.let { pkg ->
-    val schemaTypes = pkg.schemas.mapValues { it.value.type }
-    pkg.sections.flatMap { sectionWarnings(it.questions, responses, media, schemaTypes) }
-}.orEmpty()
 
 @Composable
 private fun QuestionCard(

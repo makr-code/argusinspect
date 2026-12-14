@@ -12,9 +12,9 @@ import de.dataport.argus.data.local.MediaAttachmentEntity
 import de.dataport.argus.data.local.SectionProgressEntity
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -31,8 +31,10 @@ import kotlinx.coroutines.withContext
  * package media and files outside the selected inspection are not exported.
  *
  * DAO reads are separate snapshots, not a transaction: callers should prevent concurrent
- * edits while exporting. The caller owns [output] and must discard it if this method fails
- * or is cancelled; in that case it may contain a partial ZIP.
+ * edits while exporting. The archive is staged before copying to [output], so source,
+ * validation and cancellation failures during archive construction leave it untouched.
+ * A failure while copying to the caller-owned stream can still leave partial output, which
+ * the caller must discard.
  *
  * JPEG, PNG, WebP, HEIC, MP4, MOV, M4A, MP3, WAV, OGG, PDF, TXT and CSV are accepted;
  * an unsupported, unreadable, empty, oversized or mismatched attachment fails the whole
@@ -68,70 +70,96 @@ class InspectionExportRepository @Inject constructor(
                 ExportMedia(attachment, "media/${(index + 1).toString().padStart(4, '0')}.${format.extension}", format)
             }
             val sql = inspectionExportSql(inspection, pkg, responses, findings, progress, media)
-            var total = 0L
-            // Closing the ZIP releases its compressor without closing the caller's stream.
-            ZipOutputStream(object : FilterOutputStream(output) {
-                override fun close() = flush()
-            }).use { zip ->
-                zip.putNextEntry(ZipEntry("inspection.sql").apply { time = 0L })
-                zip.write(sql)
-                zip.closeEntry()
-                for (item in media) {
-                    currentCoroutineContext().ensureActive()
-                    openMedia(item.entity.localPath, inspectionId).use { input ->
-                        val header = ByteArray(32)
-                        var headerSize = 0
-                        while (headerSize < header.size) {
-                            val n = input.read(header, headerSize, header.size - headerSize)
-                            if (n < 0) break
-                            if (n == 0) continue
-                            headerSize += n
-                        }
-                        require(headerSize > 0 && item.format.matches(header.copyOf(headerSize))) {
-                            "Invalid media content: ${item.name}"
-                        }
-                        val text = if (item.format.extension in setOf("txt", "csv")) ExportTextValidator() else null
-                        text?.accept(header, headerSize)
-                        zip.putNextEntry(ZipEntry(item.name).apply { time = 0L })
-                        var size = headerSize.toLong()
-                        total += size
-                        require(total <= MAX_TOTAL_MEDIA_BYTES) { "Export media too large" }
-                        zip.write(header, 0, headerSize)
-                        val buffer = ByteArray(8192)
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            if (n == 0) continue
-                            size += n
-                            total += n
-                            require(size <= MAX_MEDIA_BYTES && total <= MAX_TOTAL_MEDIA_BYTES) {
-                                "Export media too large"
+            val staged = File.createTempFile("inspection-export-", ".zip", context.cacheDir)
+            try {
+                var total = 0L
+                ZipOutputStream(staged.outputStream()).use { zip ->
+                    zip.putNextEntry(ZipEntry("inspection.sql").apply { time = 0L })
+                    zip.write(sql)
+                    zip.closeEntry()
+                    for (item in media) {
+                        currentCoroutineContext().ensureActive()
+                        openMedia(item.entity.localPath, inspectionId).use { input ->
+                            val header = ByteArray(32)
+                            var headerSize = 0
+                            while (headerSize < header.size) {
+                                val n = input.read(header, headerSize, header.size - headerSize)
+                                if (n < 0) break
+                                if (n == 0) error("Cannot read media")
+                                headerSize += n
                             }
-                            text?.accept(buffer, n)
-                            zip.write(buffer, 0, n)
+                            require(headerSize > 0 && item.format.matches(header.copyOf(headerSize))) {
+                                "Invalid media content: ${item.name}"
+                            }
+                            val text = if (item.format.extension in setOf("txt", "csv")) ExportTextValidator() else null
+                            text?.accept(header, headerSize)
+                            zip.putNextEntry(ZipEntry(item.name).apply { time = 0L })
+                            var size = headerSize.toLong()
+                            total += size
+                            require(total <= MAX_TOTAL_MEDIA_BYTES) { "Export media too large" }
+                            val digest = MessageDigest.getInstance("SHA-256")
+                            digest.update(header, 0, headerSize)
+                            zip.write(header, 0, headerSize)
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                if (n == 0) error("Cannot read media")
+                                size += n
+                                total += n
+                                require(size <= MAX_MEDIA_BYTES && total <= MAX_TOTAL_MEDIA_BYTES) {
+                                    "Export media too large"
+                                }
+                                text?.accept(buffer, n)
+                                digest.update(buffer, 0, n)
+                                zip.write(buffer, 0, n)
+                            }
+                            text?.finish()
+                            val checksum = digest.digest().toHex()
+                            require(checksumMatches(item.entity.checksum, checksum)) {
+                                "Media checksum mismatch: ${item.name}"
+                            }
+                            zip.closeEntry()
                         }
-                        text?.finish()
-                        zip.closeEntry()
                     }
                 }
+                staged.inputStream().use { input ->
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) error("Cannot read staged export")
+                        output.write(buffer, 0, read)
+                    }
+                }
+                output.flush()
+            } finally {
+                staged.delete()
             }
         }
 
     private fun openMedia(path: String, inspectionId: String): InputStream {
         val uri = Uri.parse(path)
-        if (uri.scheme == "content") {
-            return requireNotNull(context.contentResolver.openInputStream(uri)) { "Cannot read media" }
-        }
         require(uri.scheme == null || uri.scheme == "file") { "Unsupported media URI" }
         val root = File(context.filesDir, "media").canonicalFile
         val directory = File(root, inspectionId).canonicalFile
-        require(directory.parentFile == root) { "Invalid inspection media directory" }
+        require(directory.parentFile == root && directory.name == inspectionId) {
+            "Invalid inspection media directory"
+        }
         val file = File(if (uri.scheme == "file") requireNotNull(uri.path) else path).canonicalFile
         require(file.parentFile == directory) { "Media outside inspection directory" }
         return file.inputStream()
     }
 }
+
+private fun ByteArray.toHex() = joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+internal fun checksumMatches(expected: String?, actual: String): Boolean =
+    expected == null || (expected.length == 64 &&
+        expected.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' } &&
+        expected.equals(actual, ignoreCase = true))
 
 private const val MAX_MEDIA = 500
 private const val MAX_ROWS = 10000

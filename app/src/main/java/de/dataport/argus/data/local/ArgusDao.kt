@@ -5,7 +5,24 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.domain.model.InspectionValidation
+import de.dataport.argus.domain.model.Question
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+
+data class CompletionReview(
+    val inspection: InspectionEntity,
+    val packageJson: String,
+    val responses: List<InspectionResponseEntity>,
+    val media: List<MediaAttachmentEntity>,
+    val findings: List<DynamicFindingEntity>,
+    val progress: List<SectionProgressEntity>,
+    val assessment: String,
+    val followUp: String,
+    val warnings: List<String>
+)
 
 @Dao
 interface ArgusDao {
@@ -67,6 +84,9 @@ interface ArgusDao {
     @Query("SELECT * FROM InspectionResponseEntity WHERE inspectionId = :id")
     fun responses(id: String): Flow<List<InspectionResponseEntity>>
 
+    @Query("SELECT * FROM InspectionResponseEntity WHERE inspectionId = :id ORDER BY questionId, fieldId")
+    suspend fun getResponses(id: String): List<InspectionResponseEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveResponse(value: InspectionResponseEntity)
 
@@ -98,7 +118,20 @@ interface ArgusDao {
     }
 
     @Transaction
-    suspend fun confirmInspectionSection(value: SectionProgressEntity, modifiedAt: String) {
+    suspend fun confirmInspectionSection(
+        value: SectionProgressEntity, modifiedAt: String, expectedWarnings: List<String>
+    ) {
+        require(value.status in setOf("bearbeitet", "unvollstaendig"))
+        val inspection = getInspection(value.inspectionId) ?: error("Die Kontrolle wurde nicht gefunden.")
+        val pkg = getPackage(inspection.packageId, inspection.packageVersion)
+            ?: error("Das Checklistenpaket wurde nicht gefunden.")
+        val checklist = Json.decodeFromString<ChecklistPackage>(pkg.packageJson)
+        val section = checklist.sections.firstOrNull { it.id == value.sectionId }
+            ?: error("Der Abschnitt wurde nicht gefunden.")
+        val warnings = sectionWarnings(section.questions, getResponses(value.inspectionId), getMedia(value.inspectionId), checklist)
+        check(warnings == expectedWarnings && (value.status == "unvollstaendig" || warnings.isEmpty())) {
+            "Der Abschnitt hat sich geändert. Bitte den Abschnitt erneut prüfen.\n" + warnings.joinToString("\n")
+        }
         check(markInspectionModified(value.inspectionId, modifiedAt) == 1) {
             "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
         }
@@ -106,16 +139,61 @@ interface ArgusDao {
     }
 
     @Query("UPDATE InspectionEntity SET status = 'completed', completedAt = :completedAt, lastModifiedAt = :completedAt, overallAssessment = :assessment, requiredFollowUp = :followUp, syncStatus = 'sync_pending' WHERE inspectionId = :id AND status != 'completed'")
-    suspend fun completeInspection(id: String, assessment: String, followUp: String, completedAt: String): Int
+    suspend fun updateCompletedInspection(id: String, assessment: String, followUp: String, completedAt: String): Int
+
+    @Transaction
+    suspend fun reviewCompletion(id: String, assessment: String, followUp: String): CompletionReview {
+        val inspection = getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
+        check(inspection.status != "completed") { "Die Kontrolle wurde bereits abgeschlossen." }
+        val pkg = getPackage(inspection.packageId, inspection.packageVersion)
+            ?: error("Das Checklistenpaket wurde nicht gefunden.")
+        val checklist = Json.decodeFromString<ChecklistPackage>(pkg.packageJson)
+        val responses = getResponses(id)
+        val media = getMedia(id)
+        val findings = getFindings(id)
+        val progress = getProgress(id)
+        val warnings = checklist.sections.flatMap { section ->
+            val sectionWarnings = sectionWarnings(section.questions, responses, media, checklist)
+            val status = progress.firstOrNull { it.sectionId == section.id }?.status
+            sectionWarnings + if (status != "bearbeitet") {
+                listOf("${section.title}: Abschnitt ist nicht als bearbeitet bestätigt.")
+            } else emptyList()
+        } + findings.flatMap { finding ->
+            InspectionValidation.findingWarnings(
+                finding.category, finding.assessment, finding.evidence, finding.operatorStatement,
+                media.any { it.findingId == finding.findingId }
+            )
+        }
+        return CompletionReview(inspection, pkg.packageJson, responses, media, findings, progress, assessment, followUp, warnings)
+    }
+
+    @Transaction
+    suspend fun completeInspection(
+        id: String, assessment: String, followUp: String, completedAt: String, review: CompletionReview
+    ) {
+        require(assessment.isNotBlank()) { "Bitte eine Gesamtbewertung auswählen." }
+        check(review.inspection.inspectionId == id && reviewCompletion(id, assessment, followUp) == review) {
+            "Die Kontrolle wurde seit der Bestätigung geändert. Bitte den Abschluss erneut prüfen."
+        }
+        check(updateCompletedInspection(id, assessment, followUp, completedAt) == 1) {
+            "Die Kontrolle wurde bereits abgeschlossen oder nicht gefunden."
+        }
+    }
 
     @Query("SELECT * FROM DynamicFindingEntity WHERE inspectionId = :id ORDER BY createdAt")
     fun findings(id: String): Flow<List<DynamicFindingEntity>>
+
+    @Query("SELECT * FROM DynamicFindingEntity WHERE inspectionId = :id ORDER BY findingId")
+    suspend fun getFindings(id: String): List<DynamicFindingEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveFinding(value: DynamicFindingEntity)
 
     @Query("SELECT * FROM MediaAttachmentEntity WHERE inspectionId = :id")
     fun media(id: String): Flow<List<MediaAttachmentEntity>>
+
+    @Query("SELECT * FROM MediaAttachmentEntity WHERE inspectionId = :id ORDER BY mediaId")
+    suspend fun getMedia(id: String): List<MediaAttachmentEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveMedia(value: MediaAttachmentEntity)
@@ -134,6 +212,23 @@ interface ArgusDao {
     @Query("SELECT * FROM SectionProgressEntity WHERE inspectionId = :id")
     fun progress(id: String): Flow<List<SectionProgressEntity>>
 
+    @Query("SELECT * FROM SectionProgressEntity WHERE inspectionId = :id ORDER BY sectionId")
+    suspend fun getProgress(id: String): List<SectionProgressEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveProgress(value: SectionProgressEntity)
 }
+
+private fun sectionWarnings(
+    questions: List<Question>,
+    responses: List<InspectionResponseEntity>,
+    media: List<MediaAttachmentEntity>,
+    checklist: ChecklistPackage
+): List<String> = InspectionValidation.persistedSectionWarnings(
+    questions,
+    responses.groupBy { it.questionId }.mapValues { (_, fields) ->
+        fields.associate { it.fieldId to it.valueJson }
+    },
+    media.mapNotNull { it.questionId }.toSet(),
+    checklist.schemas
+)
