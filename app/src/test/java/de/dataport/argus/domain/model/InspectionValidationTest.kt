@@ -148,6 +148,16 @@ class InspectionValidationTest {
     }
 
     @Test
+    fun incompleteIntegerIsNotMistakenForLastValidAnswer() {
+        val number = question.copy(responseSchema = "number")
+        val schemas = mapOf("number" to FieldSchema("integer"))
+        val warnings = InspectionValidation.persistedSectionWarnings(
+            listOf(number), mapOf("q1" to mapOf("answer" to "\"-\"")), emptySet(), schemas
+        )
+        assertTrue(warnings.any { it.contains("Ungültige Antwort") })
+    }
+
+    @Test
     fun seriousDynamicFindingRequiresEvidenceReasonOrMedia() {
         fun warnings(evidence: String = "", reason: String = "", media: Boolean = false) =
             InspectionValidation.findingWarnings("Ort", "Erhebliche Abweichung", evidence, reason, media)

@@ -15,6 +15,9 @@ import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -31,12 +34,16 @@ class ArgusRepository @Inject constructor(
         val input = context.contentResolver.openInputStream(uri)
             ?: error("Die Datei kann nicht geöffnet werden.")
         val mediaDirectory = File(context.filesDir, "package_media/${UUID.randomUUID()}")
-        val pkg = input.use { parser.readZip(it, mediaDirectory) }
+        var saved = false
         try {
-            savePackage(pkg)
-        } catch (e: Exception) {
-            mediaDirectory.deleteRecursively()
-            throw e
+            val pkg = input.use { parser.readZip(it, mediaDirectory) }
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                savePackage(pkg)
+                saved = true
+            }
+        } finally {
+            if (!saved) mediaDirectory.deleteRecursively()
         }
     }
 

@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import de.dataport.argus.BuildConfig
@@ -56,11 +57,12 @@ class ArgusViewModel @Inject constructor(
     private val repository: ArgusRepository,
     private val dao: ArgusDao,
     private val mediaRepository: MediaRepository,
-    private val exportRepository: InspectionExportRepository
+    private val exportRepository: InspectionExportRepository,
+    private val savedStateHandle: SavedStateHandle
 ) : AndroidViewModel(app) {
     val packages = repository.packages.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val inspections = repository.inspections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    private val selectedId = MutableStateFlow<String?>(null)
+    private val selectedId = savedStateHandle.getStateFlow<String?>("selectedInspectionId", null)
     val inspection = selectedId.flatMapLatest { it?.let(dao::inspection) ?: flowOf(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     val responses = selectedId.flatMapLatest { it?.let(dao::responses) ?: flowOf(emptyList()) }
@@ -77,7 +79,7 @@ class ArgusViewModel @Inject constructor(
     private val unsavedAnswers = mutableSetOf<Triple<String, String, String>>()
 
     fun clearMessage() { mutableMessage.value = null }
-    fun select(id: String) { selectedId.value = id }
+    fun select(id: String) { savedStateHandle["selectedInspectionId"] = id }
     fun importZip(uri: Uri) = runAction { repository.importZip(uri); mutableMessage.value = "Paket importiert." }
     fun importDemo() = runAction { repository.importDemo(); mutableMessage.value = "Demo-Paket importiert." }
 

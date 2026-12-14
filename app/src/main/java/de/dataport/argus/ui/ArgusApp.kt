@@ -57,6 +57,7 @@ import de.dataport.argus.data.local.CompletionReview
 import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.InspectionValidation
 import de.dataport.argus.domain.model.Question
+import de.dataport.argus.domain.model.inspectionJsonText
 import java.io.File
 import java.util.Calendar
 import java.util.UUID
@@ -83,7 +84,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
     val media by vm.media.collectAsState()
     val message by vm.message.collectAsState()
     var pendingPackage by remember { mutableStateOf<ChecklistPackage?>(null) }
-    var findingDialog by remember { mutableStateOf(false) }
+    var findingDialog by rememberSaveable { mutableStateOf(false) }
     var mediaQuestionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var mediaFindingTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var captureFilePath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -425,7 +426,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                             Column(Modifier.padding(12.dp)) {
                                 Text("${finding.category}: ${finding.findingText}")
                                 Text("Einordnung: ${finding.assessment.ifBlank { "nicht bewertet" }}")
-                                Text("Ort: ${finding.locationJson}")
+                                Text("Ort: ${inspectionJsonText(finding.locationJson)}")
                                 finding.evidence.takeIf(String::isNotBlank)?.let { Text("Nachweis: $it") }
                                 if (!readOnly) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -475,8 +476,8 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                     }
                     Text("Zusatzfeststellungen: ${findings.size}")
                     Text("Medien und Dateien: ${media.size}")
-                    Text("Offene Maßnahmen: ${findings.count { it.actionRequiredJson.isNotBlank() }}")
-                    Text("Nachzureichende Unterlagen: ${findings.count { it.dueDate.isNotBlank() }}")
+                    Text("Handlungs- oder Prüfbedarf bei Zusatzfeststellungen: ${findings.count { inspectionJsonText(it.actionRequiredJson).isNotBlank() }}")
+                    Text("Nachzureichende Unterlagen: nicht gesondert erfasst")
                     if (recordingVoice) {
                         TextButton(onClick = { stopVoice() }) { Text("Laufende Sprachnotiz stoppen") }
                     }
@@ -581,15 +582,15 @@ private fun FindingDialog(
     onDismiss: () -> Unit,
     onSave: (String, String, String, String, String, String, String, String, String, String) -> Unit
 ) {
-    var category by remember { mutableStateOf("") }
-    var location by remember { mutableStateOf("") }
-    var text by remember { mutableStateOf("") }
-    var operator by remember { mutableStateOf("") }
-    var evidence by remember { mutableStateOf("") }
-    var assessment by remember { mutableStateOf("") }
-    var action by remember { mutableStateOf("") }
-    var responsible by remember { mutableStateOf("") }
-    var dueDate by remember { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf("") }
+    var location by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf("") }
+    var operator by rememberSaveable { mutableStateOf("") }
+    var evidence by rememberSaveable { mutableStateOf("") }
+    var assessment by rememberSaveable { mutableStateOf("") }
+    var action by rememberSaveable { mutableStateOf("") }
+    var responsible by rememberSaveable { mutableStateOf("") }
+    var dueDate by rememberSaveable { mutableStateOf("") }
     val categories = listOf(
         "Genehmigungsumfang / mögliche Änderung", "Betriebsorganisation", "Immissionsschutz",
         "Gewässer- und Bodenschutz", "Abfall", "Bau, Brandschutz und Sicherheit",
@@ -772,9 +773,7 @@ private fun QuestionCard(
                         value = value,
                         onValueChange = {
                             value = it
-                            if (type != "integer" || it.isBlank() || it.toLongOrNull() != null) {
-                                saveField("answer", it)
-                            }
+                            saveField("answer", it)
                         },
                         label = { Text(when (type) {
                             "integer" -> "Ganzzahl"
@@ -786,8 +785,11 @@ private fun QuestionCard(
                         minLines = if (type == "textarea") 3 else 1,
                         keyboardOptions = if (type == "integer") KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default
                     )
+                    if (type == "integer" && value.isNotBlank() && value.toLongOrNull() == null) {
+                        Text("Bitte eine gültige Ganzzahl eingeben.", color = MaterialTheme.colorScheme.error)
+                    }
                     TextButton(
-                        enabled = !readOnly && (type != "integer" || value.isBlank() || value.toLongOrNull() != null),
+                        enabled = !readOnly,
                         onClick = { saveField("answer", value) }
                     ) { Text("Antwort speichern") }
                 }
