@@ -396,6 +396,25 @@ class PackageParserTest {
     }
 
     @Test
+    fun requiresManifestDeclaredIntegrityFile() {
+        val manifest = files.getValue("manifest.yaml").replace(
+            "media_directory: media",
+            "media_directory: media\n  integrity_manifest: integrity.yaml"
+        )
+        val packageFiles = files + ("manifest.yaml" to manifest)
+
+        val missing = assertThrows(PackageImportException::class.java) {
+            parser.parse(packageFiles)
+        }
+        assertTrue(missing.message.orEmpty().contains("integrity.yaml"))
+        val missingInZip = assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(archive(packageFiles)))
+        }
+        assertTrue(missingInZip.message.orEmpty().contains("integrity.yaml"))
+        assertEquals("test", parser.parse(packageFiles + ("integrity.yaml" to "{}")).packageId)
+    }
+
+    @Test
     fun rejectsDuplicateIds() {
         val duplicate = files.getValue("checklist_definition.yaml").replace("id: q1", "id: a")
         assertThrows(PackageImportException::class.java) {
