@@ -59,6 +59,8 @@ import de.dataport.argus.data.local.CompletionReview
 import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.DisclosurePresentation
 import de.dataport.argus.domain.model.FollowUpPresentation
+import de.dataport.argus.domain.model.HistoricalNoticePlacement
+import de.dataport.argus.domain.model.InspectionSectionContext
 import de.dataport.argus.domain.model.InspectionValidation
 import de.dataport.argus.domain.model.MediaActionPresentation
 import de.dataport.argus.domain.model.PresentationContainer
@@ -66,6 +68,7 @@ import de.dataport.argus.domain.model.PresentationPriority
 import de.dataport.argus.domain.model.Question
 import de.dataport.argus.domain.model.QuestionBadge
 import de.dataport.argus.domain.model.ResolvedQuestionPresentation
+import de.dataport.argus.domain.model.ResolvedSectionPresentation
 import de.dataport.argus.domain.model.SectionLayout
 import de.dataport.argus.domain.model.SectionSummaryField
 import de.dataport.argus.domain.model.inspectionJsonText
@@ -487,6 +490,17 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                                     )
                                 }
                                 if (activePresentation.sectionLayout == SectionLayout.SEQUENTIAL || expanded) {
+                                    val sectionContext = activePackage.sectionContexts[section.id]
+                                    if (sectionContext != null &&
+                                        sectionPresentation.historicalNoticePlacement ==
+                                        HistoricalNoticePlacement.BEFORE_QUESTIONS
+                                    ) {
+                                        HistoricalNotice(
+                                            section.id,
+                                            sectionContext,
+                                            sectionPresentation
+                                        )
+                                    }
                                     section.questions.forEach { q ->
                                         val questionPresentation = activePresentation.questions[q.id]
                                             ?: error("Für Prüfpunkt '${q.id}' fehlt die Präsentationsdefinition.")
@@ -504,6 +518,16 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                                             onVideo = { capture("mp4", MediaTarget(activeInspection.inspectionId, questionId = q.id)) },
                                             onDocument = { pickMedia(MediaTarget(activeInspection.inspectionId, questionId = q.id)) },
                                             onVoice = { toggleVoice(MediaTarget(activeInspection.inspectionId, questionId = q.id)) }
+                                        )
+                                    }
+                                    if (sectionContext != null &&
+                                        sectionPresentation.historicalNoticePlacement ==
+                                        HistoricalNoticePlacement.AFTER_QUESTIONS
+                                    ) {
+                                        HistoricalNotice(
+                                            section.id,
+                                            sectionContext,
+                                            sectionPresentation
                                         )
                                     }
                                     val warnings = sectionWarnings(
@@ -843,6 +867,59 @@ private fun PresentationSurface(
         Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), content = content)
     } else {
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), content = content)
+    }
+}
+
+@Composable
+private fun HistoricalNotice(
+    sectionId: String,
+    context: InspectionSectionContext,
+    presentation: ResolvedSectionPresentation
+) {
+    var expanded by remember(sectionId, context, presentation.historicalNoticeInitiallyExpanded) {
+        mutableStateOf(presentation.historicalNoticeInitiallyExpanded)
+    }
+    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                "Historischer Hinweis – keine aktuelle Feststellung",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.error
+            )
+            if (presentation.historicalNoticeCollapsible) {
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "Hinweise einklappen" else "Historie und Prüfschwerpunkte anzeigen")
+                }
+            }
+            if (!presentation.historicalNoticeCollapsible || expanded) {
+                context.history?.sourceInspections.orEmpty().forEach { source ->
+                    Text("${source.inspectionDate} · ${source.inspectionType} · ${source.inspectionId}")
+                }
+                context.history?.priorFindings.orEmpty().forEach { finding ->
+                    Text("Historische Feststellung: ${finding.findingSummary}")
+                    if (finding.operatorStatementSummary.isNotBlank()) {
+                        Text("Betreiberangabe damals: ${finding.operatorStatementSummary}")
+                    }
+                    if (finding.statusAtLastInspection.isNotBlank()) {
+                        Text("Status damals: ${finding.statusAtLastInspection}")
+                    }
+                }
+                context.history?.priorMeasures.orEmpty().forEach { measure ->
+                    Text(
+                        "Offene Maßnahme damals: ${measure.title}" +
+                            measure.dueDate.takeIf(String::isNotBlank)?.let { " · Frist: $it" }.orEmpty()
+                    )
+                }
+                context.preAssignment?.instructions.orEmpty().forEach { instruction ->
+                    Text("Prüfschwerpunkt: ${instruction.title}", style = MaterialTheme.typography.titleSmall)
+                    Text(instruction.instruction)
+                    if (instruction.expectedEvidence.isNotEmpty()) {
+                        Text("Erwartete Nachweise: ${instruction.expectedEvidence.joinToString()}")
+                    }
+                    if (instruction.note.isNotBlank()) Text(instruction.note)
+                }
+            }
+        }
     }
 }
 

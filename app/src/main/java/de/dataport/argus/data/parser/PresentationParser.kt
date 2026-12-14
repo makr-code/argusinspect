@@ -2,6 +2,7 @@ package de.dataport.argus.data.parser
 
 import de.dataport.argus.domain.model.DisclosurePresentation
 import de.dataport.argus.domain.model.FollowUpPresentation
+import de.dataport.argus.domain.model.HistoricalNoticePlacement
 import de.dataport.argus.domain.model.InspectionPresentationDefinition
 import de.dataport.argus.domain.model.MediaActionPresentation
 import de.dataport.argus.domain.model.PresentationContainer
@@ -53,11 +54,21 @@ class PresentationParser @Inject constructor() {
     }
 
     private fun parseSectionRule(value: Map<*, *>): SectionPresentationRule {
-        value.allowed("container", "initially_expanded", "summary_fields")
+        value.allowed(
+            "container", "initially_expanded", "summary_fields",
+            "historical_notice_placement", "historical_notice_collapsible",
+            "historical_notice_initially_expanded"
+        )
         return SectionPresentationRule(
             container = value.optionalEnum("container", PresentationContainer::valueOf),
             initiallyExpanded = value.optionalBoolean("initially_expanded"),
-            summaryFields = value.optionalEnumList("summary_fields", SectionSummaryField::valueOf)
+            summaryFields = value.optionalEnumList("summary_fields", SectionSummaryField::valueOf),
+            historicalNoticePlacement = value.optionalEnum(
+                "historical_notice_placement", HistoricalNoticePlacement::valueOf
+            ),
+            historicalNoticeCollapsible = value.optionalBoolean("historical_notice_collapsible"),
+            historicalNoticeInitiallyExpanded =
+                value.optionalBoolean("historical_notice_initially_expanded")
         )
     }
 

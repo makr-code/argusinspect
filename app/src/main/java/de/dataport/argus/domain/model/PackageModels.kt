@@ -15,6 +15,7 @@ data class ChecklistPackage(
     val checklistVersion: String,
     val sections: List<Section>,
     val schemas: Map<String, FieldSchema>,
+    val sectionContexts: Map<String, InspectionSectionContext> = emptyMap(),
     val packageAnswers: List<PackageAnswer> = emptyList(),
     val packagedMedia: List<PackageMedia> = emptyList(),
     val presentation: PresentationDefinition = defaultPresentationDefinition(),

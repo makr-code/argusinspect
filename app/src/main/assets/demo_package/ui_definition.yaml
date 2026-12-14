@@ -11,7 +11,12 @@ sections:
       - deviations
       - not_checkable
       - findings
-  overrides: {}
+    historical_notice_placement: before_questions
+    historical_notice_collapsible: true
+    historical_notice_initially_expanded: false
+  overrides:
+    section_b:
+      initially_expanded: true
 questions:
   defaults:
     container: card
@@ -27,4 +32,7 @@ questions:
     priority: normal
   overrides:
     b01_betreiber_identitaet:
+      priority: high
+    b03_registerauszug:
+      badge: follow_up
       priority: high

@@ -28,6 +28,13 @@ sections:
         authority_data: "Betriebsverantwortliche Person laut Betreiberangaben"
         response_schema: compliance_status
         required: true
+      - id: b03_registerauszug
+        question: "Liegt ein aktueller Vereinsregisterauszug vor?"
+        authority_data: "Vertretungsregelung und Betreibervertretung abgleichen"
+        legal_reference:
+          - "Genehmigungsbescheid und Betreiberunterlagen"
+        response_schema: compliance_status
+        required: true
   - id: section_c
     title: "C: Anlagenbetrieb und Umweltschutz"
     questions:

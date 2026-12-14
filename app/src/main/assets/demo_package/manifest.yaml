@@ -4,6 +4,10 @@ structure:
   checklist_definition: checklist_definition.yaml
   form_schema: form_schema.yaml
   package_data: package_data.sql
+  section_contexts:
+    - section_id: section_b
+      history: context/section_b_history.yaml
+      pre_assignment: context/section_b_pre_assignment.yaml
 
 presentation:
   ui_definition: ui_definition.yaml

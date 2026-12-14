@@ -63,6 +63,12 @@ enum class PresentationPriority {
 }
 
 @Serializable
+enum class HistoricalNoticePlacement {
+    BEFORE_QUESTIONS,
+    AFTER_QUESTIONS
+}
+
+@Serializable
 data class PresentationDefinition(
     val schemaVersion: String,
     val inspection: InspectionPresentationDefinition,
@@ -82,7 +88,10 @@ data class InspectionPresentationDefinition(
 data class SectionPresentationRule(
     val container: PresentationContainer? = null,
     val initiallyExpanded: Boolean? = null,
-    val summaryFields: List<SectionSummaryField>? = null
+    val summaryFields: List<SectionSummaryField>? = null,
+    val historicalNoticePlacement: HistoricalNoticePlacement? = null,
+    val historicalNoticeCollapsible: Boolean? = null,
+    val historicalNoticeInitiallyExpanded: Boolean? = null
 )
 
 @Serializable
@@ -105,7 +114,10 @@ data class InspectionPresentationPlan(
 data class ResolvedSectionPresentation(
     val container: PresentationContainer,
     val initiallyExpanded: Boolean,
-    val summaryFields: List<SectionSummaryField>
+    val summaryFields: List<SectionSummaryField>,
+    val historicalNoticePlacement: HistoricalNoticePlacement,
+    val historicalNoticeCollapsible: Boolean,
+    val historicalNoticeInitiallyExpanded: Boolean
 )
 
 data class ResolvedQuestionPresentation(
@@ -130,7 +142,12 @@ fun ChecklistPackage.presentationPlan(): InspectionPresentationPlan {
                 SectionSummaryField.DEVIATIONS,
                 SectionSummaryField.NOT_CHECKABLE,
                 SectionSummaryField.FINDINGS
-            )
+            ),
+        historicalNoticePlacement = presentation.sectionDefaults.historicalNoticePlacement
+            ?: HistoricalNoticePlacement.BEFORE_QUESTIONS,
+        historicalNoticeCollapsible = presentation.sectionDefaults.historicalNoticeCollapsible ?: true,
+        historicalNoticeInitiallyExpanded =
+            presentation.sectionDefaults.historicalNoticeInitiallyExpanded ?: false
     )
     val questionDefaults = ResolvedQuestionPresentation(
         container = presentation.questionDefaults.container ?: PresentationContainer.CARD,
@@ -149,7 +166,13 @@ fun ChecklistPackage.presentationPlan(): InspectionPresentationPlan {
             section.id to ResolvedSectionPresentation(
                 container = override?.container ?: sectionDefaults.container,
                 initiallyExpanded = override?.initiallyExpanded ?: sectionDefaults.initiallyExpanded,
-                summaryFields = override?.summaryFields ?: sectionDefaults.summaryFields
+                summaryFields = override?.summaryFields ?: sectionDefaults.summaryFields,
+                historicalNoticePlacement = override?.historicalNoticePlacement
+                    ?: sectionDefaults.historicalNoticePlacement,
+                historicalNoticeCollapsible = override?.historicalNoticeCollapsible
+                    ?: sectionDefaults.historicalNoticeCollapsible,
+                historicalNoticeInitiallyExpanded = override?.historicalNoticeInitiallyExpanded
+                    ?: sectionDefaults.historicalNoticeInitiallyExpanded
             )
         },
         questions = sections.flatMap { it.questions }.associate { question ->

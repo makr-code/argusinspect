@@ -105,6 +105,55 @@ class PackageParserTest {
     }
 
     @Test
+    fun importsManifestDeclaredSectionContextWithoutCreatingAnswers() {
+        val manifest = files.getValue("manifest.yaml").replace(
+            "package_data: package_data.sql",
+            """
+            package_data: package_data.sql
+              section_contexts:
+                - section_id: a
+                  history: context/history.yaml
+                  pre_assignment: context/pre_assignment.yaml
+            """.trimIndent()
+        )
+        val history = """
+            schema_version: "1.0"
+            history:
+              section_id: a
+              generated_at: "2026-12-14T12:58:13+01:00"
+              prior_findings:
+                - source_inspection_id: OLD
+                  related_item_id: q1
+                  source_result_reference: OLD/results.yaml#q1
+                  finding_summary: Historische Feststellung
+        """.trimIndent()
+        val assignment = """
+            schema_version: "1.0"
+            pre_assignment:
+              section_id: a
+              inspection_id: NEW
+              created_at: "2026-12-14T12:58:13+01:00"
+              instructions:
+                - priority: high
+                  related_item_id: q1
+                  title: Erneut prüfen
+                  instruction: Den Sachverhalt neu feststellen.
+        """.trimIndent()
+
+        val parsed = parser.parse(
+            files + mapOf(
+                "manifest.yaml" to manifest,
+                "context/history.yaml" to history,
+                "context/pre_assignment.yaml" to assignment
+            )
+        )
+
+        assertEquals("Historische Feststellung", parsed.sectionContexts["a"]
+            ?.history?.priorFindings?.single()?.findingSummary)
+        assertEquals(listOf("\"Erfüllt\""), parsed.packageAnswers.map { it.valueJson })
+    }
+
+    @Test
     fun v2ManifestDefinesTextAndMediaPaths() {
         val manifest = """
             format_version: "2"

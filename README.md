@@ -53,6 +53,12 @@ Abschnitts- und Prüfpunkt-Overrides werden gegen die IDs der Checkliste validie
 übersetzt die YAML-Regeln in einen unveränderlichen Renderplan; fachliche Ergebnisse und
 Medienreferenzen werden nicht durch Präsentationsregeln verändert.
 
+Das Manifest kann unter `structure.section_contexts` pro Abschnitt separat referenzierte
+`history`- und `pre_assignment`-YAML-Dateien definieren. Ihre Abschnitts- und Prüfpunkte-IDs
+werden gegen die Checkliste validiert. Historische Feststellungen und Maßnahmen bleiben explizit
+`historical_only`; vorbereitete Prüfschwerpunkte erzeugen keine initialen Antworten. In der
+Oberfläche erscheinen sie als auffälliger, konfigurierbar einklappbarer Hinweis.
+
 Das importierte ZIP wird unverändert und schreibgeschützt im privaten App-Speicher abgelegt. Sein
 SHA-256-Hash und Pfad werden in Room indiziert; die Room-Daten sind lediglich eine abgeleitete
 Arbeitskopie. Paketversionen und die aus SQL geladenen Metadaten/Antwortwerte werden getrennt in Room

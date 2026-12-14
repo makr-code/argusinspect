@@ -21,7 +21,8 @@ import org.snakeyaml.engine.v2.api.LoadSettings
 class PackageImportException(message: String) : Exception(message)
 
 class PackageParser @Inject constructor(
-    private val presentationParser: PresentationParser = PresentationParser()
+    private val presentationParser: PresentationParser = PresentationParser(),
+    private val sectionContextParser: SectionContextParser = SectionContextParser()
 ) {
     companion object {
         private const val MANIFEST_PATH = "manifest.yaml"
@@ -423,6 +424,34 @@ class PackageParser @Inject constructor(
                     "Presentation-Overrides referenzieren unbekannte Prüfpunkte: ${unknownQuestions.sorted().joinToString()}"
                 )
             }
+            val sectionIds = sections.map { it.id }.toSet()
+            val unknownContextSections = layout.sectionDocuments.map { it.sectionId }.toSet() - sectionIds
+            if (unknownContextSections.isNotEmpty()) {
+                throw PackageImportException(
+                    "Manifest-Kontexte referenzieren unbekannte Abschnitte: ${unknownContextSections.sorted().joinToString()}"
+                )
+            }
+            val sectionContexts = layout.sectionDocuments.associate { document ->
+                val context = sectionContextParser.parse(
+                    sectionId = document.sectionId,
+                    history = document.history?.let(files::getValue),
+                    preAssignment = document.preAssignment?.let(files::getValue)
+                )
+                val section = sections.first { it.id == document.sectionId }
+                val itemIds = section.questions.map { it.id }.toSet()
+                val unknownItems = (
+                    context.history?.priorFindings.orEmpty().map { it.relatedItemId } +
+                        context.history?.priorMeasures.orEmpty().map { it.relatedItemId } +
+                        context.preAssignment?.instructions.orEmpty().map { it.relatedItemId }
+                    ).toSet() - itemIds
+                if (unknownItems.isNotEmpty()) {
+                    throw PackageImportException(
+                        "Abschnittskontext '${document.sectionId}' referenziert unbekannte Prüfpunkte: " +
+                            unknownItems.sorted().joinToString()
+                    )
+                }
+                document.sectionId to context
+            }
             return ChecklistPackage(
                 packageId = sql.metadata.getValue("package_id"),
                 packageVersion = sql.metadata.getValue("package_version"),
@@ -435,6 +464,7 @@ class PackageParser @Inject constructor(
                 checklistVersion = sql.metadata.getValue("checklist_version"),
                 sections = sections,
                 schemas = schemas,
+                sectionContexts = sectionContexts,
                 packageAnswers = sql.answers,
                 packagedMedia = media,
                 presentation = presentation,
@@ -465,12 +495,19 @@ class PackageParser @Inject constructor(
         val uiDefinition: String,
         val databaseContract: String,
         val mediaContract: String,
-        val mediaDirectory: String
+        val mediaDirectory: String,
+        val sectionDocuments: List<SectionDocumentLayout>
     ) {
-        fun referencedFiles() = setOf(
+        fun referencedFiles() = listOf(
             checklistDefinition, formSchema, packageData, uiDefinition, databaseContract, mediaContract, MANIFEST_PATH
-        )
+        ) + sectionDocuments.flatMap { listOfNotNull(it.history, it.preAssignment) }
     }
+
+    private data class SectionDocumentLayout(
+        val sectionId: String,
+        val history: String?,
+        val preAssignment: String?
+    )
 
     private fun resolveLayout(manifest: Map<*, *>): PackageLayout {
         val version = manifest["format_version"]?.toString()
@@ -491,6 +528,49 @@ class PackageParser @Inject constructor(
         val structure = map("structure")
         val presentation = map("presentation")
         val storage = map("storage")
+        val unknownStructure = structure.keys.filterNot {
+            it in setOf("checklist_definition", "form_schema", "package_data", "section_contexts")
+        }
+        if (unknownStructure.isNotEmpty()) {
+            throw PackageImportException(
+                "Unbekannte Structure-Eigenschaft: ${unknownStructure.map(Any?::toString).sorted().joinToString()}"
+            )
+        }
+        val sectionDocuments = if (!structure.containsKey("section_contexts")) {
+            emptyList()
+        } else when (val rawContexts = structure["section_contexts"]) {
+            is List<*> -> rawContexts.map { raw ->
+                val context = raw as? Map<*, *>
+                    ?: throw PackageImportException("section_contexts enthält einen ungültigen Eintrag.")
+                val unknown = context.keys.filterNot {
+                    it in setOf("section_id", "history", "pre_assignment")
+                }
+                if (unknown.isNotEmpty()) {
+                    throw PackageImportException(
+                        "Unbekannte Abschnittskontext-Eigenschaft: ${unknown.joinToString()}"
+                    )
+                }
+                val sectionId = (context["section_id"] as? String)?.takeIf(String::isNotBlank)
+                    ?: throw PackageImportException("section_id fehlt in section_contexts.")
+                fun optionalPath(name: String): String? {
+                    if (!context.containsKey(name)) return null
+                    return (context[name] as? String)?.takeIf(String::isNotBlank)?.also {
+                        validateArchivePath(it, false)
+                    } ?: throw PackageImportException("Pfad '$name' für Abschnitt '$sectionId' ist ungültig.")
+                }
+                val history = optionalPath("history")
+                val preAssignment = optionalPath("pre_assignment")
+                if (history == null && preAssignment == null) {
+                    throw PackageImportException("Abschnittskontext '$sectionId' referenziert keine Datei.")
+                }
+                SectionDocumentLayout(sectionId, history, preAssignment)
+            }
+            else -> throw PackageImportException("section_contexts muss eine Liste sein.")
+        }
+        val sectionIds = sectionDocuments.map { it.sectionId }
+        if (sectionIds.distinct().size != sectionIds.size) {
+            throw PackageImportException("section_contexts enthält doppelte Abschnitt-IDs.")
+        }
         val mediaDirectory = storage.path("media_directory").removeSuffix("/")
         if (mediaDirectory.isEmpty()) throw PackageImportException("Der Medien-Ablagepfad ist ungültig.")
         return PackageLayout(
@@ -500,16 +580,25 @@ class PackageParser @Inject constructor(
             uiDefinition = presentation.path("ui_definition"),
             databaseContract = storage.path("database_contract"),
             mediaContract = storage.path("media_contract"),
-            mediaDirectory = mediaDirectory
+            mediaDirectory = mediaDirectory,
+            sectionDocuments = sectionDocuments
         )
     }
 
     private fun validateReferencedFiles(files: Set<String>, layout: PackageLayout) {
-        val missing = layout.referencedFiles() - files
+        val references = layout.referencedFiles()
+        val duplicateReferences = references.groupBy { it }.filterValues { it.size > 1 }.keys
+        if (duplicateReferences.isNotEmpty()) {
+            throw PackageImportException(
+                "Manifest referenziert Dateien mehrfach: ${duplicateReferences.sorted().joinToString()}"
+            )
+        }
+        val referenced = references.toSet()
+        val missing = referenced - files
         if (missing.isNotEmpty()) {
             throw PackageImportException("Pflichtdateien fehlen: ${missing.sorted().joinToString()}")
         }
-        val unexpected = files - layout.referencedFiles()
+        val unexpected = files - referenced
         if (unexpected.isNotEmpty()) {
             throw PackageImportException(
                 "Das YAML beschreibt nicht alle Paketdateien: ${unexpected.sorted().joinToString()}"
