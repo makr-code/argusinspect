@@ -6,7 +6,6 @@ import de.dataport.argus.domain.model.PackageAnswer
 import de.dataport.argus.domain.model.PackageMedia
 import de.dataport.argus.domain.model.Question
 import de.dataport.argus.domain.model.Section
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -23,14 +22,11 @@ class PackageImportException(message: String) : Exception(message)
 
 class PackageParser @Inject constructor() {
     companion object {
-        val requiredFiles = setOf(
-            "manifest.yaml", "checklist_definition.yaml", "form_schema.yaml",
-            "ui_definition.yaml", "database_contract.yaml", "media_contract.yaml", "package_data.sql"
-        )
+        private const val MANIFEST_PATH = "manifest.yaml"
         private const val MAX_TEXT_FILE_SIZE = 2 * 1024 * 1024
         private const val MAX_MEDIA_FILE_SIZE = 50 * 1024 * 1024
         private const val MAX_ARCHIVE_SIZE = 200 * 1024 * 1024
-        private const val MAX_ENTRIES = 100
+        private const val MAX_ENTRIES = 1000
         private val allowedMedia = mapOf(
             "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "png" to "image/png",
             "webp" to "image/webp", "heic" to "image/heic",
@@ -48,89 +44,121 @@ class PackageParser @Inject constructor() {
         val files = mutableMapOf<String, String>()
         val media = mutableListOf<PackageMedia>()
         val createdMediaFiles = mutableListOf<File>()
+        val stagingDirectory = File.createTempFile("argus-package-", ".staging").let {
+            check(it.delete()) { "Das temporäre Paketverzeichnis kann nicht vorbereitet werden." }
+            check(it.mkdir()) { "Das temporäre Paketverzeichnis kann nicht erstellt werden." }
+            it
+        }
+        val stagedEntries = mutableMapOf<String, File>()
         var archiveSize = 0L
-        var mediaDirectoryEntrySeen = false
+        val seenDirectories = mutableSetOf<String>()
         try {
             ZipInputStream(input).use { zip ->
                 var count = 0
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     if (++count > MAX_ENTRIES) throw PackageImportException("Das ZIP enthält zu viele Einträge.")
+                    validateArchivePath(entry.name, entry.isDirectory)
                     if (entry.isDirectory) {
-                        if (entry.name != "media/" || mediaDirectoryEntrySeen) {
-                            throw PackageImportException("Der Ordner im ZIP ist nicht zulässig.")
-                        }
+                        if (!seenDirectories.add(entry.name)) throw PackageImportException("Ein ZIP-Ordner ist mehrfach vorhanden.")
                         if (zip.read() != -1) throw PackageImportException("Der Medieneintrag muss leer sein.")
-                        mediaDirectoryEntrySeen = true
                         zip.closeEntry()
                         continue
                     }
-                    val isMedia = entry.name.startsWith("media/")
-                    if (!isMedia && entry.name !in requiredFiles) {
-                        throw PackageImportException("Das ZIP enthält einen unbekannten Eintrag.")
+                    if (entry.name in stagedEntries) {
+                        throw PackageImportException("Eine Paketdatei ist mehrfach vorhanden.")
                     }
-                    if (isMedia) {
-                        val fileName = entry.name.removePrefix("media/")
-                        if (!fileName.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}")) ||
-                            fileName.contains("..") || '/' in fileName || '\\' in fileName
-                        ) {
-                            throw PackageImportException("Der Medienpfad im ZIP ist ungültig.")
-                        }
-                        if (media.any { it.fileName.equals(fileName, ignoreCase = true) }) {
-                            throw PackageImportException("Eine Mediendatei ist mehrfach vorhanden.")
-                        }
-                        val extension = fileName.substringAfterLast('.', "").lowercase()
-                        val mediaType = allowedMedia[extension]
-                            ?: throw PackageImportException("Das Medienformat .$extension ist nicht zugelassen.")
-                        val target = mediaDirectory?.let { directory ->
-                            if (!directory.exists() && !directory.mkdirs()) {
-                                throw PackageImportException("Der Medienordner kann nicht erstellt werden.")
-                            }
-                            if (!directory.isDirectory) {
-                                throw PackageImportException("Der Medienordner ist ungültig.")
-                            }
-                            var candidate: File
-                            do {
-                                candidate = File(directory, "${UUID.randomUUID()}.$extension")
-                            } while (!candidate.createNewFile())
-                            createdMediaFiles += candidate
-                            candidate
-                        }
-                        val isText = extension == "txt" || extension == "csv"
-                        val copied = copyEntry(
-                            zip,
-                            target,
-                            MAX_MEDIA_FILE_SIZE,
-                            MAX_ARCHIVE_SIZE - archiveSize,
-                            isText
-                        )
-                        if (copied.size == 0) throw PackageImportException("Leere Mediendateien sind nicht zulässig.")
-                        val size = copied.size
-                        archiveSize += size
-                        if (archiveSize > MAX_ARCHIVE_SIZE) throw PackageImportException("Das entpackte Paket ist zu groß.")
-                        if (!isSafeMedia(extension, copied.header)) {
-                            target?.delete()
-                            throw PackageImportException("Der Dateiinhalt stimmt nicht mit dem Medienformat überein.")
-                        }
-                        media += PackageMedia(fileName, mediaType, target?.absolutePath.orEmpty())
-                    } else {
-                        if (entry.name in files) throw PackageImportException("Eine Paketdatei ist mehrfach vorhanden.")
-                        val output = ByteArrayOutputStream()
-                        val buffer = ByteArray(8192)
-                        while (true) {
-                            val read = zip.read(buffer)
-                            if (read == -1) break
-                            if (output.size() + read > MAX_TEXT_FILE_SIZE) {
-                                throw PackageImportException("Eine Paketdatei ist zu groß.")
-                            }
-                            archiveSize += read
-                            if (archiveSize > MAX_ARCHIVE_SIZE) throw PackageImportException("Das entpackte Paket ist zu groß.")
-                            output.write(buffer, 0, read)
-                        }
-                        files[entry.name] = decodeUtf8(output.toByteArray())
-                    }
+                    val staged = File(stagingDirectory, UUID.randomUUID().toString())
+                    check(staged.createNewFile()) { "Die Paketdatei kann nicht zwischengespeichert werden." }
+                    val copied = copyEntry(
+                        zip,
+                        staged,
+                        MAX_MEDIA_FILE_SIZE,
+                        MAX_ARCHIVE_SIZE - archiveSize
+                    )
+                    if (copied.size == 0) throw PackageImportException("Leere Paketdateien sind nicht zulässig.")
+                    archiveSize += copied.size
+                    stagedEntries[entry.name] = staged
                     zip.closeEntry()
                 }
+            }
+
+            val manifestFile = stagedEntries[MANIFEST_PATH]
+                ?: throw PackageImportException("Das Paketmanifest '$MANIFEST_PATH' fehlt.")
+            if (manifestFile.length() > MAX_TEXT_FILE_SIZE) {
+                throw PackageImportException("Eine Paketdatei ist zu groß.")
+            }
+            val manifest = parseYamlDocument(decodeUtf8(manifestFile.readBytes()), MANIFEST_PATH)
+            val layout = resolveLayout(manifest)
+            val referencedFiles = layout.referencedFiles()
+            val missing = referencedFiles - stagedEntries.keys
+            if (missing.isNotEmpty()) {
+                throw PackageImportException("Pflichtdateien fehlen: ${missing.sorted().joinToString()}")
+            }
+            val nonReferenced = stagedEntries - referencedFiles
+            val invalidPath = nonReferenced.keys.firstOrNull {
+                !it.startsWith(layout.mediaDirectory + "/")
+            }
+            if (invalidPath != null) {
+                throw PackageImportException(
+                    "Der nicht referenzierte ZIP-Eintrag '$invalidPath' liegt außerhalb des Medien-Ablagepfads."
+                )
+            }
+
+            referencedFiles.forEach { path ->
+                val staged = stagedEntries.getValue(path)
+                if (staged.length() > MAX_TEXT_FILE_SIZE) {
+                    throw PackageImportException("Eine Paketdatei ist zu groß.")
+                }
+                files[path] = decodeUtf8(staged.readBytes())
+            }
+            nonReferenced.keys.sorted().forEach { path ->
+                val extension = path.substringAfterLast('.', "").lowercase()
+                val mediaType = allowedMedia[extension]
+                    ?: throw PackageImportException("Das Medienformat .$extension ist nicht zugelassen.")
+                val staged = stagedEntries.getValue(path)
+                val header = staged.inputStream().use { stream ->
+                    ByteArray(16).let { bytes ->
+                        val count = stream.read(bytes)
+                        bytes.copyOf(maxOf(count, 0))
+                    }
+                }
+                if (!isSafeMedia(extension, header)) {
+                    throw PackageImportException("Der Dateiinhalt stimmt nicht mit dem Medienformat überein.")
+                }
+                if (extension == "txt" || extension == "csv") {
+                    val validator = Utf8TextValidator()
+                    staged.inputStream().use { stream ->
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            validator.accept(buffer, read)
+                        }
+                    }
+                    validator.finish()
+                }
+                val target = mediaDirectory?.let { directory ->
+                    if (!directory.exists() && !directory.mkdirs()) {
+                        throw PackageImportException("Der Medienordner kann nicht erstellt werden.")
+                    }
+                    if (!directory.isDirectory) {
+                        throw PackageImportException("Der Medienordner ist ungültig.")
+                    }
+                    var candidate: File
+                    do {
+                        candidate = File(directory, "${UUID.randomUUID()}.$extension")
+                    } while (!candidate.createNewFile())
+                    createdMediaFiles += candidate
+                    staged.copyTo(candidate, overwrite = true)
+                    candidate
+                }
+                media += PackageMedia(
+                    path.substringAfterLast('/'),
+                    mediaType,
+                    target?.absolutePath.orEmpty(),
+                    path
+                )
             }
             return parse(files, media)
         } catch (e: PackageImportException) {
@@ -139,6 +167,8 @@ class PackageParser @Inject constructor() {
         } catch (e: Exception) {
             createdMediaFiles.forEach { it.delete() }
             throw PackageImportException("Das ZIP-Paket ist beschädigt oder ungültig.")
+        } finally {
+            stagingDirectory.deleteRecursively()
         }
     }
 
@@ -272,17 +302,9 @@ class PackageParser @Inject constructor() {
     }
 
     fun parse(files: Map<String, String>, media: List<PackageMedia> = emptyList()): ChecklistPackage {
-        val missing = requiredFiles - files.keys
-        if (missing.isNotEmpty()) throw PackageImportException("Pflichtdateien fehlen: ${missing.sorted().joinToString()}")
         try {
-            val settings = LoadSettings.builder()
-                .setAllowDuplicateKeys(false)
-                .setMaxAliasesForCollections(0)
-                .setCodePointLimit(MAX_TEXT_FILE_SIZE)
-                .build()
             fun document(name: String): Map<*, *> =
-                Load(settings).loadFromString(files.getValue(name)) as? Map<*, *>
-                    ?: throw PackageImportException("$name muss ein YAML-Objekt enthalten.")
+                parseYamlDocument(files.getValue(name), name)
             fun Map<*, *>.required(key: String): String =
                 (this[key] as? String)?.takeIf { it.isNotBlank() }
                     ?: throw PackageImportException("Pflichtfeld '$key' fehlt oder ist ungültig.")
@@ -292,19 +314,25 @@ class PackageParser @Inject constructor() {
                     it as? Map<*, *> ?: throw PackageImportException("'$key' enthält einen ungültigen Eintrag.")
                 } ?: throw PackageImportException("Liste '$key' fehlt.")
 
-            val manifest = document("manifest.yaml")
-            if (manifest["format_version"]?.toString() != "1") {
-                throw PackageImportException("Die Paketformat-Version wird nicht unterstützt.")
+            val layout = resolveLayout(document(MANIFEST_PATH))
+            validateReferencedFiles(files.keys, layout)
+            val definition = document(layout.checklistDefinition)
+            val schema = document(layout.formSchema)
+            document(layout.uiDefinition)
+            document(layout.databaseContract)
+            document(layout.mediaContract)
+            val ui = files.getValue(layout.uiDefinition)
+            val databaseContract = files.getValue(layout.databaseContract)
+            val mediaContract = files.getValue(layout.mediaContract)
+            val sql = parseSql(files.getValue(layout.packageData))
+            val invalidMedia = media.firstOrNull {
+                !it.archivePath.startsWith(layout.mediaDirectory + "/")
             }
-            val definition = document("checklist_definition.yaml")
-            val schema = document("form_schema.yaml")
-            document("ui_definition.yaml")
-            document("database_contract.yaml")
-            document("media_contract.yaml")
-            val ui = files.getValue("ui_definition.yaml")
-            val databaseContract = files.getValue("database_contract.yaml")
-            val mediaContract = files.getValue("media_contract.yaml")
-            val sql = parseSql(files.getValue("package_data.sql"))
+            if (invalidMedia != null) {
+                throw PackageImportException(
+                    "Die Mediendatei '${invalidMedia.archivePath}' liegt außerhalb des definierten Ablagepfads."
+                )
+            }
             if (definition.required("checklist_id") != sql.metadata.getValue("checklist_id") ||
                 definition.required("checklist_version") != sql.metadata.getValue("checklist_version")
             ) {
@@ -404,6 +432,85 @@ class PackageParser @Inject constructor() {
             throw e
         } catch (e: Exception) {
             throw PackageImportException("Das Paket enthält ungültige Daten oder YAML.")
+        }
+    }
+
+    private fun parseYamlDocument(content: String, name: String): Map<*, *> {
+        val settings = LoadSettings.builder()
+            .setAllowDuplicateKeys(false)
+            .setMaxAliasesForCollections(0)
+            .setCodePointLimit(MAX_TEXT_FILE_SIZE)
+            .build()
+        return Load(settings).loadFromString(content) as? Map<*, *>
+            ?: throw PackageImportException("$name muss ein YAML-Objekt enthalten.")
+    }
+
+    private data class PackageLayout(
+        val checklistDefinition: String,
+        val formSchema: String,
+        val packageData: String,
+        val uiDefinition: String,
+        val databaseContract: String,
+        val mediaContract: String,
+        val mediaDirectory: String
+    ) {
+        fun referencedFiles() = setOf(
+            checklistDefinition, formSchema, packageData, uiDefinition, databaseContract, mediaContract, MANIFEST_PATH
+        )
+    }
+
+    private fun resolveLayout(manifest: Map<*, *>): PackageLayout {
+        val version = manifest["format_version"]?.toString()
+            ?: throw PackageImportException("Die Paketformat-Version fehlt.")
+        if (version != "2") {
+            throw PackageImportException("Nur Paketformat-Version 2 wird unterstützt.")
+        }
+
+        fun map(name: String): Map<*, *> = manifest[name] as? Map<*, *>
+            ?: throw PackageImportException("Der YAML-Abschnitt '$name' fehlt.")
+        fun Map<*, *>.path(name: String): String {
+            val value = (this[name] as? String)?.takeIf(String::isNotBlank)
+                ?: throw PackageImportException("Pfad '$name' fehlt oder ist ungültig.")
+            validateArchivePath(value, false)
+            return value
+        }
+
+        val structure = map("structure")
+        val presentation = map("presentation")
+        val storage = map("storage")
+        val mediaDirectory = storage.path("media_directory").removeSuffix("/")
+        if (mediaDirectory.isEmpty()) throw PackageImportException("Der Medien-Ablagepfad ist ungültig.")
+        return PackageLayout(
+            checklistDefinition = structure.path("checklist_definition"),
+            formSchema = structure.path("form_schema"),
+            packageData = structure.path("package_data"),
+            uiDefinition = presentation.path("ui_definition"),
+            databaseContract = storage.path("database_contract"),
+            mediaContract = storage.path("media_contract"),
+            mediaDirectory = mediaDirectory
+        )
+    }
+
+    private fun validateReferencedFiles(files: Set<String>, layout: PackageLayout) {
+        val missing = layout.referencedFiles() - files
+        if (missing.isNotEmpty()) {
+            throw PackageImportException("Pflichtdateien fehlen: ${missing.sorted().joinToString()}")
+        }
+        val unexpected = files - layout.referencedFiles()
+        if (unexpected.isNotEmpty()) {
+            throw PackageImportException(
+                "Das YAML beschreibt nicht alle Paketdateien: ${unexpected.sorted().joinToString()}"
+            )
+        }
+    }
+
+    private fun validateArchivePath(path: String, directory: Boolean) {
+        val normalized = path.removeSuffix("/")
+        if (normalized.isEmpty() || path.length > 512 || path.startsWith('/') || '\\' in path ||
+            normalized.split('/').any { it.isEmpty() || it.length > 120 || it == "." || it == ".." } ||
+            (directory && !path.endsWith("/")) || (!directory && path.endsWith("/"))
+        ) {
+            throw PackageImportException("Der ZIP-Pfad ist ungültig: $path")
         }
     }
 

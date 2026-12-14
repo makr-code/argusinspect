@@ -1,1 +1,14 @@
-format_version: "1"
+format_version: "2"
+
+structure:
+  checklist_definition: checklist_definition.yaml
+  form_schema: form_schema.yaml
+  package_data: package_data.sql
+
+presentation:
+  ui_definition: ui_definition.yaml
+
+storage:
+  database_contract: database_contract.yaml
+  media_contract: media_contract.yaml
+  media_directory: media

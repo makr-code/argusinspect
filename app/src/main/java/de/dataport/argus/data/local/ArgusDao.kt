@@ -27,7 +27,9 @@ data class CompletionReview(
 
 @Dao
 interface ArgusDao {
-    @Query("SELECT * FROM ChecklistPackageEntity ORDER BY importedAt DESC")
+    @Query("""SELECT * FROM ChecklistPackageEntity
+        WHERE archivePath != '' AND archiveSha256 != ''
+        ORDER BY importedAt DESC""")
     fun packages(): Flow<List<ChecklistPackageEntity>>
 
     @Query("SELECT * FROM ChecklistPackageEntity WHERE packageId = :id AND packageVersion = :version")
@@ -44,6 +46,55 @@ interface ArgusDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertPackageAnswers(values: List<ChecklistPackageAnswerEntity>)
+
+    @Query("""UPDATE ChecklistPackageEntity
+        SET title = :title, importedAt = :importedAt, packageJson = :packageJson,
+            archivePath = :archivePath, archiveSha256 = :archiveSha256
+        WHERE packageId = :packageId AND packageVersion = :packageVersion
+        AND archivePath = '' AND archiveSha256 = ''""")
+    suspend fun attachV2PackageArchive(
+        packageId: String,
+        packageVersion: String,
+        title: String,
+        importedAt: String,
+        packageJson: String,
+        archivePath: String,
+        archiveSha256: String
+    ): Int
+
+    @Update
+    suspend fun updateDefinition(value: ChecklistDefinitionEntity): Int
+
+    @Query("DELETE FROM PackageMetadataEntity WHERE packageId = :packageId AND packageVersion = :packageVersion")
+    suspend fun deletePackageMetadata(packageId: String, packageVersion: String)
+
+    @Query("DELETE FROM ChecklistPackageAnswerEntity WHERE packageId = :packageId AND packageVersion = :packageVersion")
+    suspend fun deletePackageAnswers(packageId: String, packageVersion: String)
+
+    @Transaction
+    suspend fun attachV2Package(
+        value: ChecklistPackageEntity,
+        definition: ChecklistDefinitionEntity,
+        metadata: List<PackageMetadataEntity>,
+        answers: List<ChecklistPackageAnswerEntity>
+    ) {
+        check(
+            attachV2PackageArchive(
+                value.packageId,
+                value.packageVersion,
+                value.title,
+                value.importedAt,
+                value.packageJson,
+                value.archivePath,
+                value.archiveSha256
+            ) == 1
+        ) { "Das vorhandene Paket wurde bereits mit einem Original-ZIP verknüpft." }
+        check(updateDefinition(definition) == 1) { "Die Paketdefinition wurde nicht gefunden." }
+        deletePackageMetadata(value.packageId, value.packageVersion)
+        deletePackageAnswers(value.packageId, value.packageVersion)
+        insertPackageMetadata(metadata)
+        insertPackageAnswers(answers)
+    }
 
     @Transaction
     suspend fun insertPackageAndDefinition(

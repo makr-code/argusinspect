@@ -26,7 +26,12 @@ data class ChecklistPackage(
 data class PackageAnswer(val questionId: String, val fieldId: String, val valueJson: String)
 
 @Serializable
-data class PackageMedia(val fileName: String, val mediaType: String, val localPath: String)
+data class PackageMedia(
+    val fileName: String,
+    val mediaType: String,
+    val localPath: String,
+    val archivePath: String
+)
 
 @Serializable
 data class Section(val id: String, val title: String, val questions: List<Question>)

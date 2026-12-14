@@ -14,7 +14,19 @@ import org.junit.Test
 class PackageParserTest {
     private val parser = PackageParser()
     private val files = mapOf(
-        "manifest.yaml" to "format_version: '1'",
+        "manifest.yaml" to """
+            format_version: "2"
+            structure:
+              checklist_definition: checklist_definition.yaml
+              form_schema: form_schema.yaml
+              package_data: package_data.sql
+            presentation:
+              ui_definition: ui_definition.yaml
+            storage:
+              database_contract: database_contract.yaml
+              media_contract: media_contract.yaml
+              media_directory: media
+        """.trimIndent(),
         "checklist_definition.yaml" to """
             checklist_id: checklist
             checklist_version: "1"
@@ -55,6 +67,89 @@ class PackageParserTest {
         assertEquals("test", result.packageId)
         assertEquals("q1", result.sections.single().questions.single().id)
         assertEquals("\"Erfüllt\"", result.packageAnswers.single().valueJson)
+    }
+
+    @Test
+    fun rejectsLegacyManifestWithoutDeclarativePaths() {
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("manifest.yaml" to "format_version: '1'"))
+        }
+    }
+
+    @Test
+    fun v2ManifestDefinesTextAndMediaPaths() {
+        val manifest = """
+            format_version: "2"
+            structure:
+              checklist_definition: definitions/checklist.yaml
+              form_schema: definitions/fields.yaml
+              package_data: state/package.sql
+            presentation:
+              ui_definition: presentation/layout.yaml
+            storage:
+              database_contract: contracts/database.yaml
+              media_contract: contracts/media.yaml
+              media_directory: evidence/photos
+        """.trimIndent()
+        val nestedFiles = mapOf(
+            "manifest.yaml" to manifest,
+            "definitions/checklist.yaml" to files.getValue("checklist_definition.yaml"),
+            "definitions/fields.yaml" to files.getValue("form_schema.yaml"),
+            "state/package.sql" to files.getValue("package_data.sql"),
+            "presentation/layout.yaml" to files.getValue("ui_definition.yaml"),
+            "contracts/database.yaml" to files.getValue("database_contract.yaml"),
+            "contracts/media.yaml" to files.getValue("media_contract.yaml")
+        )
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            nestedFiles.forEach { (path, content) ->
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(content.toByteArray())
+                zip.closeEntry()
+            }
+            zip.putNextEntry(ZipEntry("evidence/photos/photo.jpg"))
+            zip.write(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0))
+            zip.closeEntry()
+        }
+
+        val parsed = parser.readZip(ByteArrayInputStream(output.toByteArray()))
+
+        assertEquals("test", parsed.packageId)
+        assertEquals("evidence/photos/photo.jpg", parsed.packagedMedia.single().archivePath)
+        assertEquals("layout: card", parsed.uiDefinition)
+    }
+
+    @Test
+    fun v2RejectsMediaOutsideManifestStoragePath() {
+        val manifest = """
+            format_version: "2"
+            structure:
+              checklist_definition: checklist.yaml
+              form_schema: fields.yaml
+              package_data: package.sql
+            presentation:
+              ui_definition: ui.yaml
+            storage:
+              database_contract: database.yaml
+              media_contract: media.yaml
+              media_directory: evidence
+        """.trimIndent()
+        val invalidFiles = mapOf(
+            "manifest.yaml" to manifest,
+            "checklist.yaml" to files.getValue("checklist_definition.yaml"),
+            "fields.yaml" to files.getValue("form_schema.yaml"),
+            "package.sql" to files.getValue("package_data.sql"),
+            "ui.yaml" to files.getValue("ui_definition.yaml"),
+            "database.yaml" to files.getValue("database_contract.yaml"),
+            "media.yaml" to files.getValue("media_contract.yaml")
+        )
+
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(archive(
+                invalidFiles,
+                mapOf("photo.jpg" to byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0))
+            )))
+        }
     }
 
     @Test
@@ -215,7 +310,7 @@ class PackageParserTest {
     }
 
     @Test
-    fun acceptsExplicitMediaDirectoryButRejectsNestedDirectories() {
+    fun acceptsExplicitAndNestedDirectories() {
         fun zipWithDirectory(directory: String): ByteArray {
             val output = ByteArrayOutputStream()
             ZipOutputStream(output).use { zip ->
@@ -233,9 +328,7 @@ class PackageParserTest {
             return output.toByteArray()
         }
         assertEquals(1, parser.readZip(ByteArrayInputStream(zipWithDirectory("media/"))).packagedMedia.size)
-        assertThrows(PackageImportException::class.java) {
-            parser.readZip(ByteArrayInputStream(zipWithDirectory("media/nested/")))
-        }
+        assertEquals(1, parser.readZip(ByteArrayInputStream(zipWithDirectory("media/nested/"))).packagedMedia.size)
     }
 
     @Test

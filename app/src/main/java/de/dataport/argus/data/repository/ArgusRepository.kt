@@ -10,9 +10,9 @@ import de.dataport.argus.data.local.ChecklistPackageEntity
 import de.dataport.argus.data.local.PackageMetadataEntity
 import de.dataport.argus.data.parser.PackageParser
 import de.dataport.argus.domain.model.ChecklistPackage
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -22,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -31,19 +33,66 @@ class ArgusRepository @Inject constructor(
     private val dao: ArgusDao,
     private val parser: PackageParser
 ) {
+    private val importMutex = Mutex()
     val packages = dao.packages()
     val inspections = dao.inspections()
 
     suspend fun importZip(uri: Uri) = withContext(Dispatchers.IO) {
         val input = context.contentResolver.openInputStream(uri)
             ?: error("Die Datei kann nicht geöffnet werden.")
+        val stagedArchive = File(context.cacheDir, "package-import-${UUID.randomUUID()}.zip")
+        try {
+            input.use { source ->
+                stagedArchive.outputStream().use { copySourceArchive(source, it) }
+            }
+            currentCoroutineContext().ensureActive()
+            importArchive(stagedArchive)
+        } finally {
+            stagedArchive.delete()
+        }
+    }
+
+    suspend fun importDemo() = withContext(Dispatchers.IO) {
+        val stagedArchive = File(context.cacheDir, "demo-package-${UUID.randomUUID()}.zip")
+        try {
+            val bytes = ByteArrayOutputStream().use { archive ->
+                ZipOutputStream(archive).use { zip ->
+                    addAssetTree(zip, "demo_package", "")
+                }
+                archive.toByteArray()
+            }
+            stagedArchive.writeBytes(bytes)
+            importArchive(stagedArchive)
+        } finally {
+            stagedArchive.delete()
+        }
+    }
+
+    private fun addAssetTree(zip: ZipOutputStream, assetPath: String, archivePath: String) {
+        val children = context.assets.list(assetPath).orEmpty().sorted()
+        if (children.isEmpty()) {
+            zip.putNextEntry(ZipEntry(archivePath))
+            context.assets.open(assetPath).use { it.copyTo(zip) }
+            zip.closeEntry()
+            return
+        }
+        children.forEach { child ->
+            addAssetTree(
+                zip,
+                "$assetPath/$child",
+                if (archivePath.isEmpty()) child else "$archivePath/$child"
+            )
+        }
+    }
+
+    private suspend fun importArchive(archive: File) {
         val mediaDirectory = File(context.filesDir, "package_media/${UUID.randomUUID()}")
         var saved = false
         try {
-            val pkg = input.use { parser.readZip(it, mediaDirectory) }
+            val pkg = archive.inputStream().use { parser.readZip(it, mediaDirectory) }
             currentCoroutineContext().ensureActive()
             withContext(NonCancellable) {
-                savePackage(pkg)
+                importMutex.withLock { savePackage(pkg, archive) }
                 saved = true
             }
         } finally {
@@ -51,58 +100,97 @@ class ArgusRepository @Inject constructor(
         }
     }
 
-    suspend fun importDemo() = withContext(Dispatchers.IO) {
-        val mediaDirectory = File(context.filesDir, "package_media/${UUID.randomUUID()}")
-        var saved = false
-        try {
-            val pkg = ByteArrayOutputStream().use { archive ->
-                ZipOutputStream(archive).use { zip ->
-                    PackageParser.requiredFiles.sorted().forEach { name ->
-                        zip.putNextEntry(ZipEntry(name))
-                        context.assets.open("demo_package/$name").use { it.copyTo(zip) }
-                        zip.closeEntry()
-                    }
-                    context.assets.list("demo_package/media").orEmpty().sorted().forEach { name ->
-                        zip.putNextEntry(ZipEntry("media/$name"))
-                        context.assets.open("demo_package/media/$name").use { it.copyTo(zip) }
-                        zip.closeEntry()
-                    }
+    private suspend fun savePackage(value: ChecklistPackage, sourceArchive: File) {
+        val existing = dao.getPackage(value.packageId, value.packageVersion)
+        if (existing != null && (existing.archivePath.isNotBlank() || existing.archiveSha256.isNotBlank())) {
+            error("Diese Paketversion wurde bereits importiert.")
+        }
+        val digest = sha256(sourceArchive)
+        val archiveDirectory = File(context.filesDir, "packages").apply {
+            check(exists() || mkdirs()) { "Der Paketarchivordner kann nicht erstellt werden." }
+        }
+        val archive = File(archiveDirectory, "$digest.zip")
+        if (archive.exists()) {
+            check(sha256(archive) == digest) { "Das vorhandene Paketarchiv ist beschädigt." }
+        } else {
+            val temporary = File(archiveDirectory, "${digest}.${UUID.randomUUID()}.tmp")
+            try {
+                sourceArchive.copyTo(temporary)
+                check(sha256(temporary) == digest) {
+                    "Das Paketarchiv konnte nicht vollständig kopiert werden."
                 }
-                parser.readZip(ByteArrayInputStream(archive.toByteArray()), mediaDirectory)
+                check(temporary.setReadOnly()) {
+                    "Das Paketarchiv kann nicht unveränderbar abgelegt werden."
+                }
+                check(temporary.renameTo(archive)) {
+                    "Das Paketarchiv kann nicht atomar veröffentlicht werden."
+                }
+            } finally {
+                temporary.delete()
             }
-            savePackage(pkg)
-            saved = true
-        } finally {
-            if (!saved) mediaDirectory.deleteRecursively()
+        }
+        val json = Json.encodeToString(value)
+        val packageEntity = ChecklistPackageEntity(
+            value.packageId,
+            value.packageVersion,
+            value.title,
+            Instant.now().toString(),
+            json,
+            archive.absolutePath,
+            digest
+        )
+        val definition = ChecklistDefinitionEntity(
+            value.checklistId, value.checklistVersion, value.packageId, value.packageVersion, json
+        )
+        val metadata = mapOf(
+            "package_id" to value.packageId,
+            "package_version" to value.packageVersion,
+            "title" to value.title,
+            "facility_id" to value.facilityId,
+            "facility_name" to value.facilityName,
+            "location" to value.location,
+            "permit_number" to value.permitNumber,
+            "checklist_id" to value.checklistId,
+            "checklist_version" to value.checklistVersion
+        ).map { (key, metadataValue) ->
+            PackageMetadataEntity(value.packageId, value.packageVersion, key, metadataValue)
+        }
+        val answers = value.packageAnswers.map { answer ->
+            ChecklistPackageAnswerEntity(
+                value.packageId, value.packageVersion, answer.questionId, answer.fieldId, answer.valueJson
+            )
+        }
+        if (existing == null) {
+            dao.insertPackageAndDefinition(packageEntity, definition, metadata, answers)
+        } else {
+            dao.attachV2Package(packageEntity, definition, metadata, answers)
         }
     }
 
-    private suspend fun savePackage(value: ChecklistPackage) {
-        if (dao.getPackage(value.packageId, value.packageVersion) != null) {
-            error("Diese Paketversion wurde bereits importiert.")
+    private fun sha256(file: File): String = file.inputStream().use { input ->
+        val sha = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(8192)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) error("Das Paketarchiv kann nicht gelesen werden.")
+            sha.update(buffer, 0, read)
         }
-        val json = Json.encodeToString(value)
-        dao.insertPackageAndDefinition(
-            ChecklistPackageEntity(value.packageId, value.packageVersion, value.title, Instant.now().toString(), json),
-            ChecklistDefinitionEntity(value.checklistId, value.checklistVersion, value.packageId, value.packageVersion, json),
-            mapOf(
-                "package_id" to value.packageId,
-                "package_version" to value.packageVersion,
-                "title" to value.title,
-                "facility_id" to value.facilityId,
-                "facility_name" to value.facilityName,
-                "location" to value.location,
-                "permit_number" to value.permitNumber,
-                "checklist_id" to value.checklistId,
-                "checklist_version" to value.checklistVersion
-            ).map { (key, metadataValue) ->
-                PackageMetadataEntity(value.packageId, value.packageVersion, key, metadataValue)
-            },
-            value.packageAnswers.map { answer ->
-                ChecklistPackageAnswerEntity(
-                    value.packageId, value.packageVersion, answer.questionId, answer.fieldId, answer.valueJson
-                )
-            }
-        )
+        sha.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun copySourceArchive(source: java.io.InputStream, target: java.io.OutputStream) {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var size = 0L
+        while (true) {
+            val read = source.read(buffer)
+            if (read < 0) break
+            if (read == 0) error("Das Paketarchiv kann nicht gelesen werden.")
+            size += read
+            require(size <= MAX_SOURCE_ARCHIVE_BYTES) { "Das ZIP-Paket ist zu groß." }
+            target.write(buffer, 0, read)
+        }
     }
 }
+
+private const val MAX_SOURCE_ARCHIVE_BYTES = 200L * 1024 * 1024
