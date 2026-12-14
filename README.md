@@ -5,7 +5,8 @@ enthält einen **unvollständigen MVP-Prototyp** und ist noch nicht für den pro
 
 ## Build
 
-Android Studio mit JDK 17, Android SDK Platform 37 und Android SDK Build-Tools 37 installieren.
+Android Studio mit JDK 17, Android SDK Platform 37.0 (`platforms;android-37.0`) und
+Android SDK Build-Tools 37.0.0 (`build-tools;37.0.0`) installieren.
 Das Projekt öffnen, Gradle synchronisieren und die Konfiguration `app` starten. Alternativ:
 
 ```sh
