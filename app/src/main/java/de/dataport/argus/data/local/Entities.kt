@@ -3,6 +3,7 @@ package de.dataport.argus.data.local
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.ColumnInfo
 
 @Entity(primaryKeys = ["packageId", "packageVersion"])
 data class ChecklistPackageEntity(
@@ -11,6 +12,23 @@ data class ChecklistPackageEntity(
     val title: String,
     val importedAt: String,
     val packageJson: String
+)
+
+@Entity(primaryKeys = ["packageId", "packageVersion", "metadataKey"])
+data class PackageMetadataEntity(
+    val packageId: String,
+    val packageVersion: String,
+    val metadataKey: String,
+    val metadataValue: String
+)
+
+@Entity(primaryKeys = ["packageId", "packageVersion", "questionId", "fieldId"])
+data class ChecklistPackageAnswerEntity(
+    val packageId: String,
+    val packageVersion: String,
+    val questionId: String,
+    val fieldId: String,
+    val valueJson: String
 )
 
 @Entity(primaryKeys = ["checklistId", "checklistVersion", "packageId", "packageVersion"])
@@ -43,7 +61,9 @@ data class InspectionEntity(
     val organisation: String = "",
     val operatingState: String = "",
     val operatorRepresentative: String = "",
-    val responsiblePerson: String = ""
+    val responsiblePerson: String = "",
+    @ColumnInfo(defaultValue = "''") val overallAssessment: String = "",
+    @ColumnInfo(defaultValue = "''") val requiredFollowUp: String = ""
 )
 
 @Entity(indices = [Index(value = ["inspectionId", "questionId", "fieldId"], unique = true)])

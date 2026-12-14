@@ -18,8 +18,9 @@ Mindestens Android 8.0 (API 26) ist erforderlich.
 
 ## Aufbau
 
-- `data/parser`: ZIP- und YAML-Import; nur die sechs benannten Dateien werden angenommen,
-  mit Größenbegrenzung, Pflichtfeld- und ID-Prüfung.
+- `data/parser`: ZIP- und YAML-Import; Paketmetadaten und optionale Antwortwerte kommen aus
+  `package_data.sql`. Die SQL-Datei wird nicht ausgeführt: Der Importer akzeptiert nur ein eng
+  definiertes Schema und festgelegte `INSERT`-Anweisungen.
 - `domain/model`: Paket-, Abschnitts-, Frage- und Formularmodelle; die Fachinhalte liegen im Paket.
 - `data/local`: Room-Entities und DAO für Pakete, Kontrollen, Antworten, Feststellungen,
   Abschnittsstatus und Medienmetadaten.
@@ -27,18 +28,25 @@ Mindestens Android 8.0 (API 26) ist erforderlich.
 - `sync`: vorbereiteter WorkManager-Worker; die Fake-Synchronisation überträgt keine Daten.
 - `app/src/main/assets/demo_package`: Beispielpaket mit zwei Abschnitten, über die Paketverwaltung importierbar.
 
-Paketversionen werden getrennt gespeichert. Antworten und Feststellungen werden lokal in Room
-gespeichert; eine bestehende Paketversion wird nicht überschrieben. ZIP-Dateien werden über die
-Android-Dateiauswahl geöffnet und nicht in beliebige Dateipfade entpackt.
+Ein ZIP enthält die sechs YAML-Dateien, `package_data.sql` und optional Dateien direkt unter
+`media/`. Zugelassen sind JPEG, PNG, WebP, HEIC, MP4, MOV, M4A, MP3, WAV, OGG, PDF, TXT und CSV. Andere Dateitypen,
+Unterordner, absolute/relative Pfade, doppelte Dateien und zu große Einträge werden abgewiesen.
+Dateiendung und Dateisignatur müssen zusammenpassen. Importierte Medien liegen im privaten
+App-Speicher; die ZIP-Datei wird nicht in beliebige Pfade entpackt.
+
+Paketversionen und die aus SQL geladenen Metadaten/Antwortwerte werden getrennt in Room gespeichert.
+SQL wird als Datenquelle mit einer festen Grammatik eingelesen und niemals an SQLite übergeben.
+Kontrollantworten, Feststellungen, Fortschritt und Medienreferenzen werden lokal gespeichert; eine
+bestehende Paketversion wird nicht überschrieben. Fotos, Videos, Sprachaufnahmen und sichere
+Dokumenttypen können lokal einer Frage oder Feststellung zugeordnet werden.
 
 ## Stand und Einschränkungen
 
-Vorhanden sind Paketimport, lokale Kontrolle, einfache Text- und Optionsantworten,
-Abweichungsbegründung, einfache Zusatzfeststellungen und Abschnittsbestätigung. Die Paketformate
-des Prototyps sind durch das Demo-Paket dokumentiert.
+Vorhanden sind Paketimport, lokale Kontrolle, die unterstützten dynamischen Feldtypen,
+Abweichungsdetails, Zusatzfeststellungen, Abschnittsvalidierung und ein Kontrollabschluss.
+Die Paketformate des Prototyps sind durch das Demo-Paket und die Importtests dokumentiert.
 
-Es fehlen insbesondere die vollständigen Feldtypen und dynamischen Formular-/UI-Regeln, vollständige
-Kontrollstart- und Feststellungsdaten, Medienaufnahme und -zuordnung, vollständige Validierung und
-Abschluss, Online-Status und eine tatsächliche Synchronisation. Auch die UI- und Vertragsdateien
-werden bisher nur auf gültiges YAML geprüft und gespeichert, nicht ausgewertet. Der Mock markiert
+Noch nicht umgesetzt sind die Auswertung konfigurierbarer UI-Regeln, ein echtes Backend und eine
+tatsächliche Synchronisation. Medien in ZIP-Paketen werden sicher übernommen; für die Anzeige und
+fachliche Verwendung dieser Paketmedien gibt es noch keine eigene Oberfläche. Der Mock markiert
 Kontrollen bewusst nicht als synchronisiert.

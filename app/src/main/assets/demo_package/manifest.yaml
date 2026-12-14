@@ -1,7 +1,1 @@
-package_id: demo_argus
-package_version: "1.0"
-title: Demo-Anlagenüberwachung
-facility_id: demo_facility
-facility_name: Beispielanlage
-location: Beispielort
-permit_number: "G-2017-01"
+format_version: "1"

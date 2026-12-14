@@ -15,10 +15,18 @@ data class ChecklistPackage(
     val checklistVersion: String,
     val sections: List<Section>,
     val schemas: Map<String, FieldSchema>,
+    val packageAnswers: List<PackageAnswer> = emptyList(),
+    val packagedMedia: List<PackageMedia> = emptyList(),
     val uiDefinition: String,
     val databaseContract: String,
     val mediaContract: String
 )
+
+@Serializable
+data class PackageAnswer(val questionId: String, val fieldId: String, val valueJson: String)
+
+@Serializable
+data class PackageMedia(val fileName: String, val mediaType: String, val localPath: String)
 
 @Serializable
 data class Section(val id: String, val title: String, val questions: List<Question>)

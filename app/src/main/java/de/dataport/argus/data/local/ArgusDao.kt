@@ -21,10 +21,23 @@ interface ArgusDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertDefinition(value: ChecklistDefinitionEntity)
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPackageMetadata(values: List<PackageMetadataEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPackageAnswers(values: List<ChecklistPackageAnswerEntity>)
+
     @Transaction
-    suspend fun insertPackageAndDefinition(value: ChecklistPackageEntity, definition: ChecklistDefinitionEntity) {
+    suspend fun insertPackageAndDefinition(
+        value: ChecklistPackageEntity,
+        definition: ChecklistDefinitionEntity,
+        metadata: List<PackageMetadataEntity>,
+        answers: List<ChecklistPackageAnswerEntity>
+    ) {
         insertPackage(value)
         insertDefinition(definition)
+        insertPackageMetadata(metadata)
+        insertPackageAnswers(answers)
     }
 
     @Query("SELECT * FROM InspectionEntity ORDER BY lastModifiedAt DESC")
@@ -53,6 +66,9 @@ interface ArgusDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveMedia(value: MediaAttachmentEntity)
+
+    @Query("SELECT * FROM MediaAttachmentEntity WHERE inspectionId = :id ORDER BY capturedAt")
+    fun mediaForInspection(id: String): Flow<List<MediaAttachmentEntity>>
 
     @Query("SELECT * FROM SectionProgressEntity WHERE inspectionId = :id")
     fun progress(id: String): Flow<List<SectionProgressEntity>>

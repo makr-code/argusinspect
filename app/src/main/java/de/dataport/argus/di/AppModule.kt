@@ -16,7 +16,9 @@ object AppModule {
     @Provides
     @Singleton
     fun database(@ApplicationContext context: Context): ArgusDatabase =
-        Room.databaseBuilder(context, ArgusDatabase::class.java, "argus.db").build()
+        Room.databaseBuilder(context, ArgusDatabase::class.java, "argus.db")
+            .addMigrations(ArgusDatabase.MIGRATION_1_2)
+            .build()
 
     @Provides
     fun dao(database: ArgusDatabase) = database.dao()

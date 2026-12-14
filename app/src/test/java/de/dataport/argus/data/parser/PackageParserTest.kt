@@ -2,6 +2,7 @@ package de.dataport.argus.data.parser
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
@@ -11,15 +12,7 @@ import org.junit.Test
 class PackageParserTest {
     private val parser = PackageParser()
     private val files = mapOf(
-        "manifest.yaml" to """
-            package_id: test
-            package_version: "1"
-            title: Test
-            facility_id: facility
-            facility_name: Anlage
-            location: Ort
-            permit_number: G1
-        """.trimIndent(),
+        "manifest.yaml" to "format_version: '1'",
         "checklist_definition.yaml" to """
             checklist_id: checklist
             checklist_version: "1"
@@ -34,7 +27,24 @@ class PackageParserTest {
         "form_schema.yaml" to "schemas:\n  text:\n    type: text",
         "ui_definition.yaml" to "layout: card",
         "database_contract.yaml" to "version: '1'",
-        "media_contract.yaml" to "version: '1'"
+        "media_contract.yaml" to "version: '1'",
+        "package_data.sql" to """
+            CREATE TABLE package_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE package_answers (
+                question_id TEXT NOT NULL, field_id TEXT NOT NULL, value_json TEXT NOT NULL,
+                PRIMARY KEY (question_id, field_id)
+            );
+            INSERT INTO package_metadata (key, value) VALUES ('package_id', 'test');
+            INSERT INTO package_metadata (key, value) VALUES ('package_version', '1');
+            INSERT INTO package_metadata (key, value) VALUES ('title', 'Test');
+            INSERT INTO package_metadata (key, value) VALUES ('facility_id', 'facility');
+            INSERT INTO package_metadata (key, value) VALUES ('facility_name', 'Anlage');
+            INSERT INTO package_metadata (key, value) VALUES ('location', 'Ort');
+            INSERT INTO package_metadata (key, value) VALUES ('permit_number', 'G1');
+            INSERT INTO package_metadata (key, value) VALUES ('checklist_id', 'checklist');
+            INSERT INTO package_metadata (key, value) VALUES ('checklist_version', '1');
+            INSERT INTO package_answers (question_id, field_id, value_json) VALUES ('q1', 'answer', '"Erfüllt"');
+        """.trimIndent()
     )
 
     @Test
@@ -42,6 +52,7 @@ class PackageParserTest {
         val result = parser.parse(files)
         assertEquals("test", result.packageId)
         assertEquals("q1", result.sections.single().questions.single().id)
+        assertEquals("\"Erfüllt\"", result.packageAnswers.single().valueJson)
     }
 
     @Test
@@ -65,6 +76,35 @@ class PackageParserTest {
         assertThrows(PackageImportException::class.java) {
             parser.parse(files + ("checklist_definition.yaml" to invalid))
         }
+
+        @Test
+        fun rejectsExecutableSqlStatements() {
+            val unsafe = files.getValue("package_data.sql") + "\nDROP TABLE package_metadata;"
+            assertThrows(PackageImportException::class.java) {
+                parser.parse(files + ("package_data.sql" to unsafe))
+            }
+        }
+
+        @Test
+        fun rejectsMissingSqlMetadata() {
+            val incomplete = files.getValue("package_data.sql").replace(
+                "INSERT INTO package_metadata (key, value) VALUES ('permit_number', 'G1');\n", ""
+            )
+            assertThrows(PackageImportException::class.java) {
+                parser.parse(files + ("package_data.sql" to incomplete))
+            }
+        }
+
+        @Test
+        fun rejectsChecklistIdentityMismatchBetweenYamlAndSql() {
+            val mismatched = files.getValue("package_data.sql").replace(
+                "VALUES ('checklist_id', 'checklist')",
+                "VALUES ('checklist_id', 'other-checklist')"
+            )
+            assertThrows(PackageImportException::class.java) {
+                parser.parse(files + ("package_data.sql" to mismatched))
+            }
+        }
     }
 
     @Test
@@ -78,5 +118,48 @@ class PackageParserTest {
         assertThrows(PackageImportException::class.java) {
             parser.readZip(ByteArrayInputStream(bytes.toByteArray()))
         }
+    }
+
+    @Test
+    fun rejectsExecutableMediaInZip() {
+        val bytes = archive(files + ("media/helper.exe" to "MZ-not-a-picture"))
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(bytes))
+        }
+    }
+
+    @Test
+    fun acceptsAllowlistedImageAndRejectsRenamedExecutable() {
+        val valid = archive(files, mapOf("photo.jpg" to byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0)))
+        val target = Files.createTempDirectory("argus-media-test").toFile()
+        try {
+            val result = parser.readZip(ByteArrayInputStream(valid), target)
+            assertEquals("image/jpeg", result.packagedMedia.single().mediaType)
+            assertEquals(1, target.listFiles()?.size)
+        } finally {
+            target.deleteRecursively()
+        }
+
+        val disguised = archive(files, mapOf("helper.jpg" to "MZ-not-a-picture".toByteArray()))
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(disguised))
+        }
+    }
+
+    private fun archive(textFiles: Map<String, String>, media: Map<String, ByteArray> = emptyMap()): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { zip ->
+            textFiles.forEach { (name, value) ->
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(value.toByteArray())
+                zip.closeEntry()
+            }
+            media.forEach { (name, value) ->
+                zip.putNextEntry(ZipEntry("media/$name"))
+                zip.write(value)
+                zip.closeEntry()
+            }
+        }
+        return bytes.toByteArray()
     }
 }

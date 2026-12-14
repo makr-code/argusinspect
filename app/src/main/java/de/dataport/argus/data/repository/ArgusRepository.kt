@@ -4,11 +4,15 @@ import android.content.Context
 import android.net.Uri
 import dagger.hilt.android.qualifiers.ApplicationContext
 import de.dataport.argus.data.local.ArgusDao
+import de.dataport.argus.data.local.ChecklistPackageAnswerEntity
 import de.dataport.argus.data.local.ChecklistDefinitionEntity
 import de.dataport.argus.data.local.ChecklistPackageEntity
+import de.dataport.argus.data.local.PackageMetadataEntity
 import de.dataport.argus.data.parser.PackageParser
 import de.dataport.argus.domain.model.ChecklistPackage
+import java.io.File
 import java.time.Instant
+import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,7 +30,14 @@ class ArgusRepository @Inject constructor(
     suspend fun importZip(uri: Uri) = withContext(Dispatchers.IO) {
         val input = context.contentResolver.openInputStream(uri)
             ?: error("Die Datei kann nicht geöffnet werden.")
-        savePackage(input.use(parser::readZip))
+        val mediaDirectory = File(context.filesDir, "package_media/${UUID.randomUUID()}")
+        val pkg = input.use { parser.readZip(it, mediaDirectory) }
+        try {
+            savePackage(pkg)
+        } catch (e: Exception) {
+            mediaDirectory.deleteRecursively()
+            throw e
+        }
     }
 
     suspend fun importDemo() = withContext(Dispatchers.IO) {
@@ -43,7 +54,25 @@ class ArgusRepository @Inject constructor(
         val json = Json.encodeToString(value)
         dao.insertPackageAndDefinition(
             ChecklistPackageEntity(value.packageId, value.packageVersion, value.title, Instant.now().toString(), json),
-            ChecklistDefinitionEntity(value.checklistId, value.checklistVersion, value.packageId, value.packageVersion, json)
+            ChecklistDefinitionEntity(value.checklistId, value.checklistVersion, value.packageId, value.packageVersion, json),
+            mapOf(
+                "package_id" to value.packageId,
+                "package_version" to value.packageVersion,
+                "title" to value.title,
+                "facility_id" to value.facilityId,
+                "facility_name" to value.facilityName,
+                "location" to value.location,
+                "permit_number" to value.permitNumber,
+                "checklist_id" to value.checklistId,
+                "checklist_version" to value.checklistVersion
+            ).map { (key, metadataValue) ->
+                PackageMetadataEntity(value.packageId, value.packageVersion, key, metadataValue)
+            },
+            value.packageAnswers.map { answer ->
+                ChecklistPackageAnswerEntity(
+                    value.packageId, value.packageVersion, answer.questionId, answer.fieldId, answer.valueJson
+                )
+            }
         )
     }
 }
