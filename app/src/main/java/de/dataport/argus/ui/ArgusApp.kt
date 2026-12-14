@@ -477,6 +477,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                     Text("Zusatzfeststellungen: ${findings.size}")
                     Text("Medien und Dateien: ${media.size}")
                     Text("Handlungs- oder Prüfbedarf bei Zusatzfeststellungen: ${findings.count { inspectionJsonText(it.actionRequiredJson).isNotBlank() }}")
+                    Text("Handlungs- oder Prüfbedarf bei Prüfpunkten: ${responses.count { it.fieldId == "action_required" && inspectionJsonText(it.valueJson).isNotBlank() }}")
                     Text("Nachzureichende Unterlagen: nicht gesondert erfasst")
                     if (recordingVoice) {
                         TextButton(onClick = { stopVoice() }) { Text("Laufende Sprachnotiz stoppen") }

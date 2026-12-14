@@ -58,8 +58,10 @@ Die Paketformate des Prototyps sind durch das Demo-Paket und die Importtests dok
 Noch nicht umgesetzt sind die Auswertung konfigurierbarer UI-Regeln, ein echtes Backend und eine
 tatsächliche Synchronisation. Für die Anzeige und fachliche Verwendung importierter Paketmedien
 gibt es noch keine eigene Oberfläche. Der Mock markiert Kontrollen bewusst nicht als synchronisiert.
-Handlungs- oder Prüfbedarf wird nur bei Zusatzfeststellungen als erfasste Angabe gezählt; ein
-Bearbeitungsstatus für Maßnahmen und eine gesonderte Erfassung nachzureichender Unterlagen fehlen noch.
+Handlungs- oder Prüfbedarf wird getrennt für Prüfpunkte und Zusatzfeststellungen als erfasste Angabe
+gezählt; ein Bearbeitungsstatus für Maßnahmen und eine gesonderte Erfassung nachzureichender Unterlagen
+fehlen noch. Unvollständige oder ungültige Antworten können nach ausdrücklicher Warnung und Bestätigung
+dennoch abgeschlossen werden.
 Ein vollständiger End-to-End-Test auf Android-Geräten, eine Sicherheits- und Datenschutzfreigabe,
 Zugriffskontrolle, Backup-/Wiederherstellungsstrategie und ein Betriebskonzept stehen aus.
 Der Prototyp darf deshalb nicht für echte behördliche Kontrollen oder sensible Daten eingesetzt werden.
