@@ -166,24 +166,24 @@ class PackageParser @Inject constructor() {
                     nextByteMin = 0x80
                     nextByteMax = 0xbf
                 } else {
-                    when (value) {
-                        0x09, 0x0a, 0x0d, in 0x20..0x7e -> Unit
-                        0xc2..0xdf -> continuationBytes = 1
-                        0xe0 -> {
+                    when {
+                        value == 0x09 || value == 0x0a || value == 0x0d || value in 0x20..0x7e -> Unit
+                        value in 0xc2..0xdf -> continuationBytes = 1
+                        value == 0xe0 -> {
                             continuationBytes = 2
                             nextByteMin = 0xa0
                         }
-                        in 0xe1..0xec, in 0xee..0xef -> continuationBytes = 2
-                        0xed -> {
+                        value in 0xe1..0xec || value in 0xee..0xef -> continuationBytes = 2
+                        value == 0xed -> {
                             continuationBytes = 2
                             nextByteMax = 0x9f
                         }
-                        0xf0 -> {
+                        value == 0xf0 -> {
                             continuationBytes = 3
                             nextByteMin = 0x90
                         }
-                        in 0xf1..0xf3 -> continuationBytes = 3
-                        0xf4 -> {
+                        value in 0xf1..0xf3 -> continuationBytes = 3
+                        value == 0xf4 -> {
                             continuationBytes = 3
                             nextByteMax = 0x8f
                         }
