@@ -59,4 +59,26 @@ class InspectionValidationTest {
         assertFalse(mediaWarnings.any { it.contains("Erhebliche Feststellung") })
         assertFalse(evidenceWarnings.any { it.contains("Erhebliche Feststellung") })
     }
+
+    @Test
+    fun requiresNonemptyCheckboxGroupAndMediaForMandatoryFields() {
+        val group = question.copy(id = "group", responseSchema = "choices")
+        val media = question.copy(id = "media", responseSchema = "photos")
+        val schemas = mapOf("choices" to "checkbox_group", "photos" to "media_collection")
+        val warnings = InspectionValidation.sectionWarnings(
+            listOf(group, media),
+            mapOf("group" to mapOf("answer" to "[]")),
+            emptySet(),
+            schemas
+        )
+        assertTrue(warnings.any { it.startsWith("group:") })
+        assertTrue(warnings.any { it.startsWith("media:") })
+        val valid = InspectionValidation.sectionWarnings(
+            listOf(group, media),
+            mapOf("group" to mapOf("answer" to "[\"A\"]")),
+            setOf("media"),
+            schemas
+        )
+        assertTrue(valid.isEmpty())
+    }
 }

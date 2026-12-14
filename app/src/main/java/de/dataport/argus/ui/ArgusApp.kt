@@ -29,11 +29,15 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,6 +45,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -59,12 +66,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 private data class MediaTarget(val questionId: String? = null, val findingId: String? = null)
-private data class CaptureRequest(val file: File, val uri: Uri, val extension: String, val target: MediaTarget)
+private data class CaptureRequest(val file: File, val extension: String, val target: MediaTarget)
 
 @Composable
 fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
     val nav = rememberNavController()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val packages by vm.packages.collectAsState()
     val inspections by vm.inspections.collectAsState()
     val inspection by vm.inspection.collectAsState()
@@ -75,38 +83,110 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
     val message by vm.message.collectAsState()
     var pendingPackage by remember { mutableStateOf<ChecklistPackage?>(null) }
     var findingDialog by remember { mutableStateOf(false) }
-    var mediaTarget by remember { mutableStateOf(MediaTarget()) }
-    var captureRequest by remember { mutableStateOf<CaptureRequest?>(null) }
+    var mediaQuestionTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var mediaFindingTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var captureFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var captureExtension by rememberSaveable { mutableStateOf<String?>(null) }
+    var captureQuestionTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var captureFindingTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var voiceRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var voiceFile by remember { mutableStateOf<File?>(null) }
     var voiceTarget by remember { mutableStateOf(MediaTarget()) }
     var recordingVoice by remember { mutableStateOf(false) }
+    var pendingVoiceMediaFileName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingVoiceMediaInspectionId by rememberSaveable { mutableStateOf<String?>(null) }
     var finishWarnings by remember { mutableStateOf<List<String>?>(null) }
-    var assessment by remember { mutableStateOf("") }
-    var followUp by remember { mutableStateOf("") }
-    val photoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        captureRequest?.let { request ->
-            if (success) vm.registerCapturedMedia(request.file, request.extension, request.target.questionId, request.target.findingId)
-            else request.file.delete()
+    var assessment by rememberSaveable { mutableStateOf("") }
+    var followUp by rememberSaveable { mutableStateOf("") }
+    var requestedInspectionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var inspectionBeforeStart by rememberSaveable { mutableStateOf<String?>(null) }
+    var waitingForStartedInspection by rememberSaveable { mutableStateOf(false) }
+    val visibleInspection = inspection?.takeIf { current ->
+        if (waitingForStartedInspection) current.inspectionId != inspectionBeforeStart
+        else current.inspectionId == requestedInspectionId
+    }
+    LaunchedEffect(visibleInspection?.inspectionId, waitingForStartedInspection) {
+        if (waitingForStartedInspection && visibleInspection != null) {
+            requestedInspectionId = visibleInspection.inspectionId
+            inspectionBeforeStart = null
+            waitingForStartedInspection = false
         }
-        captureRequest = null
+    }
+    val inspectionDataReady = visibleInspection?.let { active ->
+        responses.all { it.inspectionId == active.inspectionId } &&
+            findings.all { it.inspectionId == active.inspectionId } &&
+            media.all { it.inspectionId == active.inspectionId } &&
+            progress.all { it.inspectionId == active.inspectionId }
+    } == true
+    val readOnly = visibleInspection?.status == "completed"
+    val voiceRegistrationPending = pendingVoiceMediaFileName != null &&
+        pendingVoiceMediaInspectionId == visibleInspection?.inspectionId
+    LaunchedEffect(pendingVoiceMediaFileName, pendingVoiceMediaInspectionId, media, message) {
+        val fileName = pendingVoiceMediaFileName
+        val targetInspectionId = pendingVoiceMediaInspectionId
+        if (fileName != null && targetInspectionId != null) {
+            val saved = media.any {
+                it.inspectionId == targetInspectionId && it.fileName == fileName
+            }
+            if (saved || message != null) {
+                pendingVoiceMediaFileName = null
+                pendingVoiceMediaInspectionId = null
+            }
+        }
+    }
+
+    fun clearCaptureRequest() {
+        captureFilePath = null
+        captureExtension = null
+        captureQuestionTarget = null
+        captureFindingTarget = null
+    }
+
+    fun currentCaptureRequest(): CaptureRequest? {
+        val path = captureFilePath ?: return null
+        val extension = captureExtension ?: return null
+        return CaptureRequest(
+            File(path), extension,
+            MediaTarget(captureQuestionTarget, captureFindingTarget)
+        )
+    }
+
+    fun finishCapture(success: Boolean) {
+        val request = currentCaptureRequest()
+        clearCaptureRequest()
+        if (request == null) return
+        if (success) {
+            vm.registerCapturedMedia(request.file, request.extension, request.target.questionId, request.target.findingId)
+        } else {
+            request.file.delete()
+        }
+    }
+
+    val photoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        finishCapture(success)
     }
     val videoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { success ->
-        captureRequest?.let { request ->
-            if (success) vm.registerCapturedMedia(request.file, request.extension, request.target.questionId, request.target.findingId)
-            else request.file.delete()
-        }
-        captureRequest = null
+        finishCapture(success)
     }
-    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.importMedia(uri, mediaTarget.questionId, mediaTarget.findingId)
+    val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importMedia(uri, mediaQuestionTarget, mediaFindingTarget)
+    }
+    val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importZip(uri)
+    }
+    val exportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) vm.exportInspection(uri)
     }
     val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             runCatching {
                 val destination = vm.createCaptureFile("m4a") ?: error("Keine Kontrolle ausgewählt.")
                 voiceFile = destination.first
-                voiceRecorder = MediaRecorder().apply {
+                val recorder = MediaRecorder()
+                voiceRecorder = recorder
+                recorder.apply {
                     setAudioSource(MediaRecorder.AudioSource.MIC)
                     setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                     setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -115,36 +195,76 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                     start()
                 }
                 recordingVoice = true
-            }.onFailure { Toast.makeText(context, it.message, Toast.LENGTH_LONG).show() }
+            }.onFailure {
+                runCatching { voiceRecorder?.release() }
+                voiceRecorder = null
+                voiceFile?.delete()
+                voiceFile = null
+                recordingVoice = false
+                Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+            }
         }
     }
-    val selectedPackage = inspection?.let { current ->
-        packages.firstOrNull { it.packageId == current.packageId && it.packageVersion == current.packageVersion }
+    val selectedPackage = visibleInspection?.let { current ->
+        packages.firstOrNull {
+            it.packageId == current.packageId && it.packageVersion == current.packageVersion
+        }
             ?.let { runCatching { Json.decodeFromString<ChecklistPackage>(it.packageJson) }.getOrNull() }
     }
 
     fun capture(extension: String, target: MediaTarget) {
         runCatching {
             val destination = vm.createCaptureFile(extension) ?: error("Keine Kontrolle ausgewählt.")
-            captureRequest = CaptureRequest(destination.first, destination.second, extension, target)
+            captureFilePath = destination.first.absolutePath
+            captureExtension = extension
+            captureQuestionTarget = target.questionId
+            captureFindingTarget = target.findingId
             if (extension == "jpg") photoLauncher.launch(destination.second) else videoLauncher.launch(destination.second)
-        }.onFailure { Toast.makeText(context, it.message, Toast.LENGTH_LONG).show() }
+        }.onFailure {
+            currentCaptureRequest()?.file?.delete()
+            clearCaptureRequest()
+            Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun stopVoice() {
+        val file = voiceFile
+        val recorder = voiceRecorder
+        val stopped = recorder?.let { runCatching { it.stop() }.isSuccess } ?: false
+        runCatching { recorder?.release() }
+        voiceRecorder = null
+        recordingVoice = false
+        voiceFile = null
+        if (file != null) {
+            if (stopped) {
+                pendingVoiceMediaFileName = file.name
+                pendingVoiceMediaInspectionId = visibleInspection?.inspectionId
+                vm.clearMessage()
+                vm.registerCapturedMedia(file, "m4a", voiceTarget.questionId, voiceTarget.findingId)
+            }
+            else file.delete()
+        }
     }
 
     fun toggleVoice(target: MediaTarget) {
-        mediaTarget = target
         if (recordingVoice) {
-            runCatching { voiceRecorder?.stop() }
-            voiceRecorder?.release()
-            voiceRecorder = null
-            recordingVoice = false
-            voiceFile?.let {
-                vm.registerCapturedMedia(it, "m4a", voiceTarget.questionId, voiceTarget.findingId)
-            }
-            voiceFile = null
+            stopVoice()
         } else {
             voiceTarget = target
             audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val voiceRecordingState = rememberUpdatedState(recordingVoice)
+    val stopVoiceAction = rememberUpdatedState { stopVoice() }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && voiceRecordingState.value) stopVoiceAction.value()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (voiceRecordingState.value) stopVoiceAction.value()
         }
     }
 
@@ -158,6 +278,9 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             StartDialog(pkg.title, onDismiss = { pendingPackage = null }) { data ->
                 assessment = ""
                 followUp = ""
+                            finishWarnings = null
+                inspectionBeforeStart = requestedInspectionId
+                waitingForStartedInspection = true
                 vm.start(pkg, data) { nav.navigate("inspection") }
                 pendingPackage = null
             }
@@ -196,7 +319,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             }
             composable("packages") {
                 Page("Checklistenpakete") {
-                    Button(onClick = { documentPicker.launch(arrayOf("application/zip", "application/octet-stream")) }) {
+                    Button(onClick = { zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) {
                         Text("ZIP-Paket importieren")
                     }
                     TextButton(onClick = vm::importDemo) { Text("Demo-Paket importieren") }
@@ -222,6 +345,10 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                 Page("Kontrollen") {
                     inspections.forEach { item ->
                         ActionCard("${item.fileNumber.ifBlank { item.inspectionId }} · ${item.status} · ${item.syncStatus}") {
+                            requestedInspectionId = item.inspectionId
+                            inspectionBeforeStart = null
+                            waitingForStartedInspection = false
+                                    finishWarnings = null
                             vm.select(item.inspectionId)
                             assessment = item.overallAssessment
                             followUp = item.requiredFollowUp
@@ -233,8 +360,13 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             }
             composable("inspection") {
                 Page("Kontrolle") {
-                    Text("Aktenzeichen: ${inspection?.fileNumber.orEmpty()}")
-                    Button(onClick = { findingDialog = true }) { Text("Feststellung hinzufügen") }
+                    val activeInspection = visibleInspection
+                    if (activeInspection == null || !inspectionDataReady) {
+                        Text("Kontrolle wird geladen …")
+                        TextButton(onClick = { nav.popBackStack() }) { Text("Zurück") }
+                    } else {
+                    Text("Aktenzeichen: ${activeInspection.fileNumber}")
+                    Button(enabled = !readOnly, onClick = { findingDialog = true }) { Text("Feststellung hinzufügen") }
                     selectedPackage?.sections?.forEach { section ->
                         var expanded by remember(section.id) { mutableStateOf(false) }
                         val answered = section.questions.count { q -> responseValue(responses, q.id, "answer").isNotBlank() }
@@ -254,16 +386,32 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                                             q, selectedPackage.schemas[q.responseSchema]?.type.orEmpty(),
                                             selectedPackage.schemas[q.responseSchema]?.options.orEmpty(),
                                             responses, media.filter { it.questionId == q.id },
+                                            recording = recordingVoice && voiceTarget.questionId == q.id,
+                                            voiceEnabled = (!readOnly && !recordingVoice) ||
+                                                (recordingVoice && voiceTarget.questionId == q.id),
+                                            readOnly = readOnly,
                                             onSave = { field, value -> vm.saveResponseValue(section.id, q.id, field, value) },
                                             onPhoto = { capture("jpg", MediaTarget(questionId = q.id)) },
                                             onVideo = { capture("mp4", MediaTarget(questionId = q.id)) },
-                                            onDocument = { mediaTarget = MediaTarget(questionId = q.id); documentPicker.launch(documentTypes) },
+                                            onDocument = {
+                                                mediaQuestionTarget = q.id
+                                                mediaFindingTarget = null
+                                                mediaPicker.launch(documentTypes)
+                                            },
                                             onVoice = { toggleVoice(MediaTarget(questionId = q.id)) }
                                         )
                                     }
-                                    val warnings = sectionWarnings(section.questions, responses, media)
+                                    val warnings = sectionWarnings(
+                                        section.questions,
+                                        responses,
+                                        media,
+                                        selectedPackage.schemas.mapValues { it.value.type }
+                                    )
                                     warnings.forEach { Text("• $it", color = MaterialTheme.colorScheme.error) }
-                                    Button(onClick = { vm.confirmSection(section.id, warnings.isNotEmpty()) }) {
+                                    Button(
+                                        enabled = !readOnly,
+                                        onClick = { vm.confirmSection(section.id, warnings.isNotEmpty()) }
+                                    ) {
                                         Text(if (warnings.isNotEmpty()) "Abschnitt als unvollständig markieren" else "Abschnitt als bearbeitet markieren")
                                     }
                                 }
@@ -278,31 +426,49 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                                 Text("Einordnung: ${finding.assessment.ifBlank { "nicht bewertet" }}")
                                 Text("Ort: ${finding.locationJson}")
                                 finding.evidence.takeIf(String::isNotBlank)?.let { Text("Nachweis: $it") }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { capture("jpg", MediaTarget(findingId = finding.findingId)) }) { Text("Foto") }
-                                TextButton(onClick = { capture("mp4", MediaTarget(findingId = finding.findingId)) }) { Text("Video") }
-                                TextButton(onClick = {
-                                    mediaTarget = MediaTarget(findingId = finding.findingId)
-                                    documentPicker.launch(documentTypes)
-                                }) { Text("Datei") }
-                                TextButton(onClick = { toggleVoice(MediaTarget(findingId = finding.findingId)) }) {
-                                    Text(if (recordingVoice && voiceTarget.findingId == finding.findingId) "Aufnahme stoppen" else "Sprachnotiz")
-                                }
+                                if (!readOnly) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        TextButton(onClick = { capture("jpg", MediaTarget(findingId = finding.findingId)) }) { Text("Foto") }
+                                        TextButton(onClick = { capture("mp4", MediaTarget(findingId = finding.findingId)) }) { Text("Video") }
+                                        TextButton(onClick = {
+                                            mediaQuestionTarget = null
+                                            mediaFindingTarget = finding.findingId
+                                            mediaPicker.launch(documentTypes)
+                                        }) { Text("Datei") }
+                                        TextButton(
+                                            enabled = !recordingVoice || voiceTarget.findingId == finding.findingId,
+                                            onClick = { toggleVoice(MediaTarget(findingId = finding.findingId)) }
+                                        ) {
+                                            Text(if (recordingVoice && voiceTarget.findingId == finding.findingId) "Aufnahme stoppen" else "Sprachnotiz")
+                                        }
+                                    }
                                 }
                                 media.filter { it.findingId == finding.findingId }.forEach { Text("Anlage: ${it.fileName}") }
                             }
                         }
                     }
-                    TextButton(onClick = { nav.navigate("summary") }) { Text("Zusammenfassung") }
-                    TextButton(onClick = { nav.popBackStack() }) { Text("Zurück") }
+                    TextButton(onClick = {
+                        if (recordingVoice) stopVoice()
+                        nav.navigate("summary")
+                    }) { Text("Zusammenfassung") }
+                    TextButton(onClick = {
+                        if (recordingVoice) stopVoice()
+                        nav.popBackStack()
+                    }) { Text("Zurück") }
+                    }
                 }
             }
             composable("summary") {
                 Page("Kontrollabschluss") {
-                    Text("Kontrollstatus: ${inspection?.status.orEmpty()}")
-                    Text("Aktenzeichen: ${inspection?.fileNumber.orEmpty()}")
-                    Text("Kontrollzeitraum: ${inspection?.startedAt.orEmpty()} – ${inspection?.completedAt ?: "läuft"}")
-                    Text("Paket: ${inspection?.packageVersion.orEmpty()} · Checkliste: ${inspection?.checklistVersion.orEmpty()}")
+                    val activeInspection = visibleInspection
+                    if (activeInspection == null || !inspectionDataReady) {
+                        Text("Kontrolle wird geladen …")
+                        TextButton(onClick = { nav.popBackStack() }) { Text("Zurück") }
+                    } else {
+                    Text("Kontrollstatus: ${activeInspection.status}")
+                    Text("Aktenzeichen: ${activeInspection.fileNumber}")
+                    Text("Kontrollzeitraum: ${activeInspection.startedAt} – ${activeInspection.completedAt ?: "läuft"}")
+                    Text("Paket: ${activeInspection.packageVersion} · Checkliste: ${activeInspection.checklistVersion}")
                     listOf("Erfüllt", "Abweichung", "Nicht prüfbar", "Nicht anwendbar").forEach { status ->
                         Text("$status: ${responses.count { it.fieldId == "answer" && responseValue(responses, it.questionId, "answer") == status }}")
                     }
@@ -310,17 +476,31 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                     Text("Medien und Dateien: ${media.size}")
                     Text("Offene Maßnahmen: ${findings.count { it.actionRequiredJson.isNotBlank() }}")
                     Text("Nachzureichende Unterlagen: ${findings.count { it.dueDate.isNotBlank() }}")
-                    OutlinedTextField(followUp, { followUp = it }, label = { Text("Nachkontrollbedarf / weitere Hinweise") })
-                    ChoiceField("Abschließende Gesamtbewertung", overallAssessments, assessment) { assessment = it }
-                    Text("Synchronisationsstatus: ${inspection?.syncStatus.orEmpty()}")
+                    if (recordingVoice) {
+                        TextButton(onClick = { stopVoice() }) { Text("Laufende Sprachnotiz stoppen") }
+                    }
+                    if (voiceRegistrationPending) {
+                        Text("Sprachnotiz wird gespeichert …")
+                    }
+                    OutlinedTextField(followUp, { followUp = it }, label = { Text("Nachkontrollbedarf / weitere Hinweise") }, readOnly = readOnly)
+                    if (readOnly) Text("Abschließende Gesamtbewertung: ${assessment.ifBlank { "nicht bewertet" }}")
+                    else ChoiceField("Abschließende Gesamtbewertung", overallAssessments, assessment) { assessment = it }
+                    Text("Synchronisationsstatus: ${activeInspection.syncStatus}")
+                    if (readOnly) {
+                        Text("Der Datenexport ist unverschlüsselt und kein importierbares Checklistenpaket.")
+                        Button(onClick = { exportPicker.launch("argus-kontrolldaten.zip") }) {
+                            Text("Kontrolldaten als ZIP exportieren")
+                        }
+                    }
                     Button(
-                        enabled = inspection?.status != "completed" && assessment.isNotBlank(),
+                        enabled = !readOnly && assessment.isNotBlank() && !recordingVoice && !voiceRegistrationPending,
                         onClick = {
                             finishWarnings = completionWarnings(selectedPackage, responses, media)
                                 .ifEmpty { listOf("Kontrolle und Gesamtbewertung abschließen?") }
                         }
                     ) { Text("Kontrolle abschließen") }
                     TextButton(onClick = { nav.popBackStack() }) { Text("Zurück") }
+                    }
                 }
             }
         }
@@ -475,21 +655,26 @@ private fun responseList(responses: List<InspectionResponseEntity>, questionId: 
 private fun sectionWarnings(
     questions: List<Question>,
     responses: List<InspectionResponseEntity>,
-    media: List<MediaAttachmentEntity>
+    media: List<MediaAttachmentEntity>,
+    schemaTypes: Map<String, String>
 ): List<String> {
+    val questionIdsWithMedia = media.mapNotNull { it.questionId }.toSet()
     val answerMap = responses.groupBy { it.questionId }.mapValues { (_, fields) ->
         fields.associate { response ->
             response.fieldId to responseValue(responses, response.questionId, response.fieldId)
         }
     }
-    return InspectionValidation.sectionWarnings(questions, answerMap, media.mapNotNull { it.questionId }.toSet())
+    return InspectionValidation.sectionWarnings(questions, answerMap, questionIdsWithMedia, schemaTypes)
 }
 
 private fun completionWarnings(
     checklist: ChecklistPackage?,
     responses: List<InspectionResponseEntity>,
     media: List<MediaAttachmentEntity>
-): List<String> = checklist?.sections?.flatMap { sectionWarnings(it.questions, responses, media) }.orEmpty()
+): List<String> = checklist?.let { pkg ->
+    val schemaTypes = pkg.schemas.mapValues { it.value.type }
+    pkg.sections.flatMap { sectionWarnings(it.questions, responses, media, schemaTypes) }
+}.orEmpty()
 
 @Composable
 private fun QuestionCard(
@@ -498,6 +683,9 @@ private fun QuestionCard(
     options: List<String>,
     responses: List<InspectionResponseEntity>,
     media: List<MediaAttachmentEntity>,
+    recording: Boolean,
+    voiceEnabled: Boolean,
+    readOnly: Boolean,
     onSave: (String, String) -> Unit,
     onPhoto: () -> Unit,
     onVideo: () -> Unit,
@@ -542,13 +730,21 @@ private fun QuestionCard(
             when (type) {
                 "radio" -> options.forEach { option ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = value == option, onClick = { value = option; saveField("answer", option) })
+                        RadioButton(
+                            selected = value == option,
+                            enabled = !readOnly,
+                            onClick = { value = option; saveField("answer", option) }
+                        )
                         Text(option)
                     }
                 }
-                "dropdown" -> ChoiceField("Antwort", options, value) { value = it; saveField("answer", it) }
+                "dropdown" -> if (readOnly) {
+                    Text("Antwort: $value")
+                } else {
+                    ChoiceField("Antwort", options, value) { value = it; saveField("answer", it) }
+                }
                 "checkbox" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked, { onSave("answer", Json.encodeToString(it)) })
+                    Checkbox(checked, { onSave("answer", Json.encodeToString(it)) }, enabled = !readOnly)
                     Text("Ja")
                 }
                 "checkbox_group" -> options.forEach { option ->
@@ -556,42 +752,72 @@ private fun QuestionCard(
                         Checkbox(option in selectedOptions, { selected ->
                             val updated = if (selected) selectedOptions + option else selectedOptions - option
                             onSave("answer", Json.encodeToString(updated.toList()))
-                        })
+                        }, enabled = !readOnly)
                         Text(option)
                     }
                 }
-                "date" -> TextButton(onClick = { editTemporal(true) }) { Text(value.ifBlank { "Datum auswählen" }) }
-                "time" -> TextButton(onClick = { editTemporal(false) }) { Text(value.ifBlank { "Uhrzeit auswählen" }) }
+                "date" -> TextButton(enabled = !readOnly, onClick = { editTemporal(true) }) {
+                    Text(value.ifBlank { "Datum auswählen" })
+                }
+                "time" -> TextButton(enabled = !readOnly, onClick = { editTemporal(false) }) {
+                    Text(value.ifBlank { "Uhrzeit auswählen" })
+                }
                 "media_collection" -> Unit
-                "media_reference" -> OutlinedTextField(value, { value = it }, label = { Text("Medienreferenz") })
-                "location" -> OutlinedTextField(value, { value = it }, label = { Text("Ort / Koordinaten") })
+                "media_reference", "location" -> {
+                    val label = if (type == "media_reference") "Medienreferenz" else "Ort / Koordinaten"
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { value = it; saveField("answer", it) },
+                        label = { Text(label) },
+                        modifier = Modifier.fillMaxWidth(),
+                        readOnly = readOnly
+                    )
+                    if (!readOnly) {
+                        TextButton(onClick = { saveField("answer", value) }) { Text("Antwort speichern") }
+                    }
+                }
                 else -> {
                     OutlinedTextField(
-                        value = value, onValueChange = { value = it },
+                        value = value,
+                        onValueChange = {
+                            value = it
+                            if (type != "integer" || it.isBlank() || it.toLongOrNull() != null) {
+                                saveField("answer", it)
+                            }
+                        },
                         label = { Text(when (type) {
                             "integer" -> "Ganzzahl"
                             "textarea" -> "Antwort / Freitext"
                             else -> "Antwort"
                         }) },
                         modifier = Modifier.fillMaxWidth(),
+                        readOnly = readOnly,
                         minLines = if (type == "textarea") 3 else 1,
                         keyboardOptions = if (type == "integer") KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default
                     )
                     TextButton(
-                        enabled = type != "integer" || value.isBlank() || value.toLongOrNull() != null,
+                        enabled = !readOnly && (type != "integer" || value.isBlank() || value.toLongOrNull() != null),
                         onClick = { saveField("answer", value) }
                     ) { Text("Antwort speichern") }
                 }
             }
-            MediaActions(onPhoto, onVideo, onVoice, onDocument, recording = recordingVoice)
+            MediaActions(
+                onPhoto, onVideo, onVoice, onDocument,
+                recording = recording,
+                enabled = !readOnly,
+                voiceEnabled = voiceEnabled
+            )
             OutlinedTextField(
                 freeText,
-                { freeText = it },
+                { freeText = it; saveField("free_text", it) },
                 label = { Text("Freitext / Mediennotiz") },
                 modifier = Modifier.fillMaxWidth(),
-                minLines = 2
+                minLines = 2,
+                readOnly = readOnly
             )
-            TextButton(onClick = { saveField("free_text", freeText) }) { Text("Freitext speichern") }
+            TextButton(enabled = !readOnly, onClick = { saveField("free_text", freeText) }) {
+                Text("Freitext speichern")
+            }
             media.forEach { Text("Anlage: ${it.fileName} · ${it.mediaType}") }
             if (value in listOf("Abweichung", "Nicht prüfbar")) {
                 listOf(
@@ -604,12 +830,24 @@ private fun QuestionCard(
                 ).forEach { (field, label) ->
                     val savedFieldValue = responseValue(responses, question.id, field)
                     var fieldValue by remember(question.id, field, savedFieldValue) { mutableStateOf(savedFieldValue) }
-                    OutlinedTextField(fieldValue, { fieldValue = it }, label = { Text(label) }, modifier = Modifier.fillMaxWidth())
-                    TextButton(onClick = { saveField(field, fieldValue) }) { Text("$label speichern") }
+                    OutlinedTextField(
+                        fieldValue,
+                        { fieldValue = it; saveField(field, it) },
+                        label = { Text(label) },
+                        modifier = Modifier.fillMaxWidth(),
+                        readOnly = readOnly
+                    )
+                    TextButton(enabled = !readOnly, onClick = { saveField(field, fieldValue) }) {
+                        Text("$label speichern")
+                    }
                 }
-                ChoiceField("Vorläufige Einordnung", listOf("Abweichung", "Erhebliche Abweichung", "Sofortiger Prüfbedarf"), responseValue(responses, question.id, "assessment")) {
-                    saveField("assessment", it)
-                }
+                val savedAssessment = responseValue(responses, question.id, "assessment")
+                if (readOnly) Text("Vorläufige Einordnung: $savedAssessment")
+                else ChoiceField(
+                    "Vorläufige Einordnung",
+                    listOf("Abweichung", "Erhebliche Abweichung", "Sofortiger Prüfbedarf"),
+                    savedAssessment
+                ) { saveField("assessment", it) }
             }
         }
     }
@@ -621,17 +859,21 @@ private fun MediaActions(
     onVideo: () -> Unit,
     onVoice: () -> Unit,
     onDocument: () -> Unit,
-    recording: Boolean = false
+    recording: Boolean = false,
+    enabled: Boolean = true,
+    voiceEnabled: Boolean = enabled || recording
 ) {
     Column {
         Text("Medien und Dateien")
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = onPhoto) { Text("Foto") }
-            TextButton(onClick = onVideo) { Text("Video") }
+            TextButton(enabled = enabled, onClick = onPhoto) { Text("Foto") }
+            TextButton(enabled = enabled, onClick = onVideo) { Text("Video") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = onVoice) { Text(if (recording) "Aufnahme stoppen" else "Sprachnotiz") }
-            TextButton(onClick = onDocument) { Text("Datei") }
+            TextButton(enabled = voiceEnabled, onClick = onVoice) {
+                Text(if (recording) "Aufnahme stoppen" else "Sprachnotiz")
+            }
+            TextButton(enabled = enabled, onClick = onDocument) { Text("Datei") }
         }
     }
 }

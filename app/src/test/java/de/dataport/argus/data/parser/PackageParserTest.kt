@@ -2,10 +2,12 @@ package de.dataport.argus.data.parser
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -76,34 +78,34 @@ class PackageParserTest {
         assertThrows(PackageImportException::class.java) {
             parser.parse(files + ("checklist_definition.yaml" to invalid))
         }
+    }
 
-        @Test
-        fun rejectsExecutableSqlStatements() {
-            val unsafe = files.getValue("package_data.sql") + "\nDROP TABLE package_metadata;"
-            assertThrows(PackageImportException::class.java) {
-                parser.parse(files + ("package_data.sql" to unsafe))
-            }
+    @Test
+    fun rejectsExecutableSqlStatements() {
+        val unsafe = files.getValue("package_data.sql") + "\nDROP TABLE package_metadata;"
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("package_data.sql" to unsafe))
         }
+    }
 
-        @Test
-        fun rejectsMissingSqlMetadata() {
-            val incomplete = files.getValue("package_data.sql").replace(
-                "INSERT INTO package_metadata (key, value) VALUES ('permit_number', 'G1');\n", ""
-            )
-            assertThrows(PackageImportException::class.java) {
-                parser.parse(files + ("package_data.sql" to incomplete))
-            }
+    @Test
+    fun rejectsMissingSqlMetadata() {
+        val incomplete = files.getValue("package_data.sql").replace(
+            "INSERT INTO package_metadata (key, value) VALUES ('permit_number', 'G1');\n", ""
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("package_data.sql" to incomplete))
         }
+    }
 
-        @Test
-        fun rejectsChecklistIdentityMismatchBetweenYamlAndSql() {
-            val mismatched = files.getValue("package_data.sql").replace(
-                "VALUES ('checklist_id', 'checklist')",
-                "VALUES ('checklist_id', 'other-checklist')"
-            )
-            assertThrows(PackageImportException::class.java) {
-                parser.parse(files + ("package_data.sql" to mismatched))
-            }
+    @Test
+    fun rejectsChecklistIdentityMismatchBetweenYamlAndSql() {
+        val mismatched = files.getValue("package_data.sql").replace(
+            "VALUES ('checklist_id', 'checklist')",
+            "VALUES ('checklist_id', 'other-checklist')"
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("package_data.sql" to mismatched))
         }
     }
 
@@ -143,6 +145,44 @@ class PackageParserTest {
         val disguised = archive(files, mapOf("helper.jpg" to "MZ-not-a-picture".toByteArray()))
         assertThrows(PackageImportException::class.java) {
             parser.readZip(ByteArrayInputStream(disguised))
+        }
+    }
+
+    @Test
+    fun rejectsTextMediaWithInvalidUtf8OrLateNul() {
+        val invalidUtf8 = archive(
+            files,
+            mapOf("note.txt" to (ByteArray(4096) { 'a'.code.toByte() } + byteArrayOf(0xc3.toByte(), 0x28)))
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(invalidUtf8))
+        }
+
+        val lateNul = archive(files, mapOf("note.csv" to (ByteArray(4096) { 'a'.code.toByte() } + byteArrayOf(0))))
+        assertThrows(PackageImportException::class.java) {
+            parser.readZip(ByteArrayInputStream(lateNul))
+        }
+    }
+
+    @Test
+    fun preservesExistingMediaDirectoryContentsWhenImportFails() {
+        val target = Files.createTempDirectory("argus-media-test").toFile()
+        val existing = File(target, "keep.txt").apply { writeText("keep") }
+        try {
+            val invalidPackage = files + (
+                "package_data.sql" to files.getValue("package_data.sql") + "\nDROP TABLE package_metadata;"
+            )
+            assertThrows(PackageImportException::class.java) {
+                parser.readZip(
+                    ByteArrayInputStream(archive(invalidPackage, mapOf("photo.jpg" to byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0)))),
+                    target
+                )
+            }
+            assertTrue(existing.exists())
+            assertEquals("keep", existing.readText())
+            assertEquals(listOf(existing), target.listFiles()?.toList())
+        } finally {
+            target.deleteRecursively()
         }
     }
 

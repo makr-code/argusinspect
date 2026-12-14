@@ -13,8 +13,11 @@ import de.dataport.argus.data.local.InspectionEntity
 import de.dataport.argus.data.local.InspectionResponseEntity
 import de.dataport.argus.data.local.SectionProgressEntity
 import de.dataport.argus.data.repository.ArgusRepository
+import de.dataport.argus.data.repository.InspectionExportRepository
 import de.dataport.argus.data.repository.MediaRepository
 import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.domain.model.initialResponses
+import java.io.File
 import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
@@ -26,9 +29,10 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.io.File
 
 data class InspectionStartData(
     val fileNumber: String,
@@ -46,7 +50,8 @@ class ArgusViewModel @Inject constructor(
     app: Application,
     private val repository: ArgusRepository,
     private val dao: ArgusDao,
-    private val mediaRepository: MediaRepository
+    private val mediaRepository: MediaRepository,
+    private val exportRepository: InspectionExportRepository
 ) : AndroidViewModel(app) {
     val packages = repository.packages.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val inspections = repository.inspections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -63,6 +68,7 @@ class ArgusViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val mutableMessage = MutableStateFlow<String?>(null)
     val message = mutableMessage.asStateFlow()
+    private val actionMutex = Mutex()
 
     fun clearMessage() { mutableMessage.value = null }
     fun select(id: String) { selectedId.value = id }
@@ -73,13 +79,20 @@ class ArgusViewModel @Inject constructor(
         val now = Instant.now().toString()
         val id = UUID.randomUUID().toString()
         val device = Settings.Secure.getString(getApplication<Application>().contentResolver, Settings.Secure.ANDROID_ID) ?: "unbekannt"
-        dao.saveInspection(InspectionEntity(
+        val entity = InspectionEntity(
             id, pkg.packageId, pkg.packageVersion, pkg.checklistId, pkg.checklistVersion,
-            pkg.facilityId,             "draft", now, null, data.person, device, BuildConfig.VERSION_NAME,
+            pkg.facilityId, "draft", now, null, data.person, device, BuildConfig.VERSION_NAME,
             "draft", now, fileNumber = data.fileNumber, reason = data.reason,
             organisation = data.organisation, operatingState = data.operatingState,
             operatorRepresentative = data.operatorRepresentative, responsiblePerson = data.responsiblePerson
-        ))
+        )
+        val initialResponses = pkg.initialResponses().map { (sectionId, answer) ->
+            InspectionResponseEntity(
+                UUID.randomUUID().toString(), id, sectionId, "", answer.questionId, answer.fieldId,
+                answer.valueJson, now, now
+            )
+        }
+        dao.startInspection(entity, initialResponses)
         select(id)
         onStarted()
     }
@@ -87,22 +100,21 @@ class ArgusViewModel @Inject constructor(
     fun saveResponse(sectionId: String, questionId: String, fieldId: String, value: String) =
         saveResponseValue(sectionId, questionId, fieldId, Json.encodeToString(value))
 
-    fun saveResponseValue(sectionId: String, questionId: String, fieldId: String, valueJson: String) = runAction {
-        try {
-            Json.parseToJsonElement(valueJson)
-        } catch (_: Exception) {
-            mutableMessage.value = "Die Antwort enthält ungültige Daten."
-            return@runAction
+    fun saveResponseValue(sectionId: String, questionId: String, fieldId: String, valueJson: String) {
+        val id = selectedId.value ?: return
+        runAction {
+            try {
+                Json.parseToJsonElement(valueJson)
+            } catch (_: Exception) {
+                mutableMessage.value = "Die Antwort enthält ungültige Daten."
+                return@runAction
+            }
+            val now = Instant.now().toString()
+            dao.saveAnswer(InspectionResponseEntity(
+                UUID.randomUUID().toString(), id, sectionId, "", questionId, fieldId,
+                valueJson, now, now
+            ))
         }
-        val id = selectedId.value ?: return@runAction
-        val now = Instant.now().toString()
-        val previous = responses.value.firstOrNull { it.questionId == questionId && it.fieldId == fieldId }
-        dao.saveResponse(InspectionResponseEntity(
-            previous?.responseId ?: UUID.randomUUID().toString(), id, sectionId, "", questionId, fieldId,
-            valueJson, previous?.createdAt ?: now, now
-        ))
-        dao.saveProgress(SectionProgressEntity(id, sectionId, "in_bearbeitung"))
-        markInProgress(id)
     }
 
     fun saveFinding(
@@ -116,20 +128,26 @@ class ArgusViewModel @Inject constructor(
         responsiblePerson: String = "",
         dueDate: String = "",
         findingId: String = UUID.randomUUID().toString()
-    ) = runAction {
-        val id = selectedId.value ?: return@runAction
-        dao.saveFinding(DynamicFindingEntity(
-            findingId, id, null, category, Json.encodeToString(location), text,
-            operatorStatement, evidence, assessment, Json.encodeToString(actionRequired), responsiblePerson,
-            dueDate, Instant.now().toString(), inspection.value?.createdBy.orEmpty()
-        ))
-        markInProgress(id)
+    ) {
+        val id = selectedId.value ?: return
+        runAction {
+            val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
+            dao.saveInspectionFinding(DynamicFindingEntity(
+                findingId, id, null, category, Json.encodeToString(location), text,
+                operatorStatement, evidence, assessment, Json.encodeToString(actionRequired), responsiblePerson,
+                dueDate, Instant.now().toString(), current.createdBy
+            ))
+        }
     }
 
-    fun confirmSection(sectionId: String, incomplete: Boolean) = runAction {
-        val id = selectedId.value ?: return@runAction
-        dao.saveProgress(SectionProgressEntity(id, sectionId, if (incomplete) "unvollstaendig" else "bearbeitet"))
-        markInProgress(id)
+    fun confirmSection(sectionId: String, incomplete: Boolean) {
+        val id = selectedId.value ?: return
+        runAction {
+            dao.confirmInspectionSection(
+                SectionProgressEntity(id, sectionId, if (incomplete) "unvollstaendig" else "bearbeitet"),
+                Instant.now().toString()
+            )
+        }
     }
 
     fun createCaptureFile(extension: String): Pair<File, Uri>? {
@@ -137,44 +155,65 @@ class ArgusViewModel @Inject constructor(
         return mediaRepository.createCaptureFile(id, extension)
     }
 
-    fun importMedia(uri: Uri, questionId: String? = null, findingId: String? = null) = runAction {
-        val current = inspection.value ?: return@runAction
-        mediaRepository.importFromUri(
-            current.inspectionId, uri, questionId, findingId, current.createdBy, current.deviceId
-        )
-        markInProgress(current.inspectionId)
+    fun importMedia(uri: Uri, questionId: String? = null, findingId: String? = null) {
+        val id = selectedId.value ?: return
+        runAction {
+            val current = editableInspection(id)
+            mediaRepository.importFromUri(
+                current.inspectionId, uri, questionId, findingId, current.createdBy, current.deviceId
+            )
+        }
     }
 
-    fun registerCapturedMedia(file: File, extension: String, questionId: String? = null, findingId: String? = null) = runAction {
-        val current = inspection.value ?: return@runAction
-        mediaRepository.registerCapturedFile(
-            current.inspectionId, file, extension, questionId, findingId, current.createdBy, current.deviceId
-        )
-        markInProgress(current.inspectionId)
+    fun registerCapturedMedia(file: File, extension: String, questionId: String? = null, findingId: String? = null) {
+        val id = selectedId.value ?: run { file.delete(); return }
+        runAction {
+            val current = try { editableInspection(id) } catch (e: Exception) { file.delete(); throw e }
+            mediaRepository.registerCapturedFile(
+                current.inspectionId, file, extension, questionId, findingId, current.createdBy, current.deviceId
+            )
+        }
     }
 
-    fun completeInspection(assessment: String, requiredFollowUp: String) = runAction {
-        val current = inspection.value ?: return@runAction
-        dao.saveInspection(current.copy(
-            status = "completed",
-            completedAt = Instant.now().toString(),
-            lastModifiedAt = Instant.now().toString(),
-            overallAssessment = assessment,
-            requiredFollowUp = requiredFollowUp,
-            syncStatus = "sync_pending"
-        ))
+    fun completeInspection(assessment: String, requiredFollowUp: String) {
+        val id = selectedId.value ?: return
+        runAction {
+            require(assessment.isNotBlank()) { "Bitte eine Gesamtbewertung auswählen." }
+            check(dao.completeInspection(id, assessment, requiredFollowUp, Instant.now().toString()) == 1) {
+                "Die Kontrolle wurde bereits abgeschlossen oder nicht gefunden."
+            }
+        }
     }
 
-    private suspend fun markInProgress(id: String) {
-        val current = inspection.value ?: return
-        if (current.inspectionId != id || current.status == "completed") return
-        val now = Instant.now().toString()
-        dao.saveInspection(current.copy(status = "in_progress", syncStatus = "sync_pending", lastModifiedAt = now))
+    fun exportInspection(uri: Uri) {
+        val id = selectedId.value ?: return
+        runAction {
+            val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
+            check(current.status == "completed") { "Nur abgeschlossene Kontrollen können exportiert werden." }
+            val resolver = getApplication<Application>().contentResolver
+            try {
+                val output = resolver.openOutputStream(uri, "wt")
+                    ?: error("Die Exportdatei kann nicht geöffnet werden.")
+                output.use { exportRepository.exportInspection(id, it) }
+                mutableMessage.value = "Kontrolldaten wurden als ZIP exportiert."
+            } catch (e: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
+            }
+        }
+    }
+
+    private suspend fun editableInspection(id: String): InspectionEntity {
+        val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
+        check(current.status != "completed") { "Abgeschlossene Kontrollen können nicht bearbeitet werden." }
+        return current
     }
 
     private fun runAction(block: suspend () -> Unit) {
         viewModelScope.launch {
-            try { block() } catch (e: Exception) {
+            try { actionMutex.withLock { block() } } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 mutableMessage.value = e.message ?: "Die Aktion ist fehlgeschlagen."
             }
         }

@@ -31,14 +31,19 @@ Mindestens Android 8.0 (API 26) ist erforderlich.
 Ein ZIP enthält die sechs YAML-Dateien, `package_data.sql` und optional Dateien direkt unter
 `media/`. Zugelassen sind JPEG, PNG, WebP, HEIC, MP4, MOV, M4A, MP3, WAV, OGG, PDF, TXT und CSV. Andere Dateitypen,
 Unterordner, absolute/relative Pfade, doppelte Dateien und zu große Einträge werden abgewiesen.
-Dateiendung und Dateisignatur müssen zusammenpassen. Importierte Medien liegen im privaten
+Dateiendung und Dateisignatur müssen zusammenpassen. Diese Prüfung ist kein Virenscanner und
+garantiert nicht, dass die Inhalte ungefährlich sind. Importierte Medien liegen im privaten
 App-Speicher; die ZIP-Datei wird nicht in beliebige Pfade entpackt.
 
 Paketversionen und die aus SQL geladenen Metadaten/Antwortwerte werden getrennt in Room gespeichert.
 SQL wird als Datenquelle mit einer festen Grammatik eingelesen und niemals an SQLite übergeben.
-Kontrollantworten, Feststellungen, Fortschritt und Medienreferenzen werden lokal gespeichert; eine
-bestehende Paketversion wird nicht überschrieben. Fotos, Videos, Sprachaufnahmen und sichere
-Dokumenttypen können lokal einer Frage oder Feststellung zugeordnet werden.
+Nichtleere Antwortwerte aus der SQL-Datei werden beim Start einer Kontrolle als initiale Antworten
+übernommen. Kontrollantworten, Feststellungen, Fortschritt und Medienreferenzen werden lokal
+gespeichert; eine bestehende Paketversion wird nicht überschrieben. Fotos, Videos, Sprachaufnahmen
+und ausgewählte Dokumenttypen können lokal einer Frage oder Feststellung zugeordnet werden.
+Abgeschlossene Kontrollen können als Datenexport-ZIP mit `inspection.sql` und zugehörigen Medien
+über die Android-Dateiauswahl gespeichert werden. Dieser **unverschlüsselte** Export ist kein
+importierbares Checklistenpaket; die Datei muss vor unbefugtem Zugriff geschützt werden.
 
 ## Stand und Einschränkungen
 
@@ -47,6 +52,8 @@ Abweichungsdetails, Zusatzfeststellungen, Abschnittsvalidierung und ein Kontroll
 Die Paketformate des Prototyps sind durch das Demo-Paket und die Importtests dokumentiert.
 
 Noch nicht umgesetzt sind die Auswertung konfigurierbarer UI-Regeln, ein echtes Backend und eine
-tatsächliche Synchronisation. Medien in ZIP-Paketen werden sicher übernommen; für die Anzeige und
-fachliche Verwendung dieser Paketmedien gibt es noch keine eigene Oberfläche. Der Mock markiert
-Kontrollen bewusst nicht als synchronisiert.
+tatsächliche Synchronisation. Für die Anzeige und fachliche Verwendung importierter Paketmedien
+gibt es noch keine eigene Oberfläche. Der Mock markiert Kontrollen bewusst nicht als synchronisiert.
+Ein vollständiger End-to-End-Test auf Android-Geräten, eine Sicherheits- und Datenschutzfreigabe,
+Zugriffskontrolle, Backup-/Wiederherstellungsstrategie und ein Betriebskonzept stehen aus.
+Der Prototyp darf deshalb nicht für echte behördliche Kontrollen oder sensible Daten eingesetzt werden.

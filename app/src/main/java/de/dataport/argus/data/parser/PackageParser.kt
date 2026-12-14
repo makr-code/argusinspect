@@ -9,6 +9,9 @@ import de.dataport.argus.domain.model.Section
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
@@ -44,6 +47,7 @@ class PackageParser @Inject constructor() {
     fun readZip(input: InputStream, mediaDirectory: File? = null): ChecklistPackage {
         val files = mutableMapOf<String, String>()
         val media = mutableListOf<PackageMedia>()
+        val createdMediaFiles = mutableListOf<File>()
         var archiveSize = 0L
         try {
             ZipInputStream(input).use { zip ->
@@ -73,13 +77,29 @@ class PackageParser @Inject constructor() {
                             if (!directory.exists() && !directory.mkdirs()) {
                                 throw PackageImportException("Der Medienordner kann nicht erstellt werden.")
                             }
-                            File(directory, "${UUID.randomUUID()}.$extension")
+                            if (!directory.isDirectory) {
+                                throw PackageImportException("Der Medienordner ist ungültig.")
+                            }
+                            var candidate: File
+                            do {
+                                candidate = File(directory, "${UUID.randomUUID()}.$extension")
+                            } while (!candidate.createNewFile())
+                            createdMediaFiles += candidate
+                            candidate
                         }
-                        val (size, header, textBytes) = copyEntry(zip, target, MAX_MEDIA_FILE_SIZE)
-                        if (size == 0) throw PackageImportException("Leere Mediendateien sind nicht zulässig.")
+                        val isText = extension == "txt" || extension == "csv"
+                        val copied = copyEntry(
+                            zip,
+                            target,
+                            MAX_MEDIA_FILE_SIZE,
+                            MAX_ARCHIVE_SIZE - archiveSize,
+                            isText
+                        )
+                        if (copied.size == 0) throw PackageImportException("Leere Mediendateien sind nicht zulässig.")
+                        val size = copied.size
                         archiveSize += size
                         if (archiveSize > MAX_ARCHIVE_SIZE) throw PackageImportException("Das entpackte Paket ist zu groß.")
-                        if (!isSafeMedia(extension, header, textBytes)) {
+                        if (!isSafeMedia(extension, copied.header)) {
                             target?.delete()
                             throw PackageImportException("Der Dateiinhalt stimmt nicht mit dem Medienformat überein.")
                         }
@@ -98,45 +118,108 @@ class PackageParser @Inject constructor() {
                             if (archiveSize > MAX_ARCHIVE_SIZE) throw PackageImportException("Das entpackte Paket ist zu groß.")
                             output.write(buffer, 0, read)
                         }
-                        files[entry.name] = output.toByteArray().toString(Charsets.UTF_8)
+                        files[entry.name] = decodeUtf8(output.toByteArray())
                     }
                     zip.closeEntry()
                 }
             }
             return parse(files, media)
         } catch (e: PackageImportException) {
-            mediaDirectory?.deleteRecursively()
+            createdMediaFiles.forEach { it.delete() }
             throw e
         } catch (e: Exception) {
-            mediaDirectory?.deleteRecursively()
+            createdMediaFiles.forEach { it.delete() }
             throw PackageImportException("Das ZIP-Paket ist beschädigt oder ungültig.")
         }
     }
 
-    private fun copyEntry(zip: ZipInputStream, target: File?, maxSize: Int): Triple<Int, ByteArray, ByteArray> {
-        val output = if (target == null) ByteArrayOutputStream() else null
+    private data class CopiedEntry(
+        val size: Int,
+        val header: ByteArray
+    )
+
+    private class Utf8TextValidator {
+        private var continuationBytes = 0
+        private var nextByteMin = 0x80
+        private var nextByteMax = 0xbf
+
+        fun accept(bytes: ByteArray, count: Int) {
+            for (index in 0 until count) {
+                val value = bytes[index].toInt() and 0xff
+                if (continuationBytes > 0) {
+                    if (value !in nextByteMin..nextByteMax) invalid()
+                    continuationBytes--
+                    nextByteMin = 0x80
+                    nextByteMax = 0xbf
+                } else {
+                    when (value) {
+                        in 0x01..0x7f -> Unit
+                        0xc2..0xdf -> continuationBytes = 1
+                        0xe0 -> {
+                            continuationBytes = 2
+                            nextByteMin = 0xa0
+                        }
+                        in 0xe1..0xec, in 0xee..0xef -> continuationBytes = 2
+                        0xed -> {
+                            continuationBytes = 2
+                            nextByteMax = 0x9f
+                        }
+                        0xf0 -> {
+                            continuationBytes = 3
+                            nextByteMin = 0x90
+                        }
+                        in 0xf1..0xf3 -> continuationBytes = 3
+                        0xf4 -> {
+                            continuationBytes = 3
+                            nextByteMax = 0x8f
+                        }
+                        else -> invalid()
+                    }
+                }
+            }
+        }
+
+        fun finish() {
+            if (continuationBytes != 0) invalid()
+        }
+
+        private fun invalid(): Nothing =
+            throw PackageImportException("Eine Textmediendatei enthält ungültiges UTF-8 oder NUL-Bytes.")
+    }
+
+    private fun copyEntry(
+        zip: ZipInputStream,
+        target: File?,
+        maxSize: Int,
+        remainingArchiveSize: Long,
+        validateText: Boolean = false
+    ): CopiedEntry {
         val fileOutput = target?.outputStream()
         val header = ByteArray(16)
         var headerSize = 0
         var size = 0
-        val textSample = ByteArrayOutputStream()
+        val textValidator = if (validateText) Utf8TextValidator() else null
         val buffer = ByteArray(8192)
         try {
             while (true) {
                 val read = zip.read(buffer)
                 if (read == -1) break
                 if (size + read > maxSize) throw PackageImportException("Eine Mediendatei ist zu groß.")
+                if (size.toLong() + read > remainingArchiveSize) {
+                    throw PackageImportException("Das entpackte Paket ist zu groß.")
+                }
                 val copy = minOf(read, header.size - headerSize)
                 if (copy > 0) {
                     buffer.copyInto(header, headerSize, 0, copy)
                     headerSize += copy
                 }
-                if (target == null) output!!.write(buffer, 0, read) else fileOutput!!.write(buffer, 0, read)
-                if (textSample.size() < 4096) textSample.write(buffer, 0, minOf(read, 4096 - textSample.size()))
+                textValidator?.accept(buffer, read)
+                fileOutput?.write(buffer, 0, read)
                 size += read
             }
             fileOutput?.close()
-            return Triple(size, header.copyOf(headerSize), textSample.toByteArray())
+            textValidator?.finish()
+            return CopiedEntry(size, header.copyOf(headerSize))
         } catch (e: Exception) {
             fileOutput?.close()
             target?.delete()
@@ -144,7 +227,17 @@ class PackageParser @Inject constructor() {
         }
     }
 
-    private fun isSafeMedia(extension: String, header: ByteArray, sample: ByteArray): Boolean {
+    private fun decodeUtf8(bytes: ByteArray): String = try {
+        StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    } catch (_: Exception) {
+        throw PackageImportException("Eine Paketdatei enthält ungültiges UTF-8.")
+    }
+
+    private fun isSafeMedia(extension: String, header: ByteArray): Boolean {
         fun starts(vararg bytes: Int) = header.size >= bytes.size && bytes.indices.all { (header[it].toInt() and 0xff) == bytes[it] }
         return when (extension) {
             "jpg", "jpeg" -> starts(0xff, 0xd8, 0xff)
@@ -154,8 +247,7 @@ class PackageParser @Inject constructor() {
             "heic", "mp4", "mov", "m4a" ->
                 header.size >= 12 && header.copyOfRange(4, 8).toString(Charsets.US_ASCII) == "ftyp"
             "pdf" -> header.copyOfRange(0, minOf(header.size, 5)).toString(Charsets.US_ASCII) == "%PDF-"
-            "txt", "csv" -> sample.none { it == 0.toByte() } &&
-                runCatching { sample.toString(Charsets.UTF_8) }.isSuccess
+            "txt", "csv" -> true
             "mp3" -> starts(0x49, 0x44, 0x33) || header.size >= 2 && header[0] == 0xff.toByte() &&
                 (header[1].toInt() and 0xe0) == 0xe0
             "wav" -> header.size >= 12 && header.copyOfRange(0, 4).toString(Charsets.US_ASCII) == "RIFF" &&

@@ -72,6 +72,9 @@ class MediaRepository @Inject constructor(
             }
             if (size == 0L) error("Leere Dateien sind nicht zulässig.")
             if (!isSafeMedia(extension, header.toByteArray())) error("Der Dateiinhalt stimmt nicht mit dem Format überein.")
+            if (extension in setOf("txt", "csv") && !file.inputStream().use(TextMediaValidator::isValid)) {
+                error("Die Textdatei enthält ungültige oder nicht zugelassene Daten.")
+            }
             persist(inspectionId, file, mime, questionId, findingId, capturedBy, deviceId, digest.digest().toHex())
         } catch (e: Exception) {
             file.delete()
@@ -89,6 +92,10 @@ class MediaRepository @Inject constructor(
         deviceId: String
     ) = withContext(Dispatchers.IO) {
         val mime = allowedTypes[extension] ?: error("Dieses Aufnahmeformat ist nicht zugelassen.")
+        val directory = File(context.filesDir, "media/$inspectionId").canonicalFile
+        require(file.canonicalFile.parentFile == directory) {
+            "Die Aufnahme gehört nicht zur ausgewählten Kontrolle."
+        }
         if (file.length() !in 1..MAX_FILE_SIZE) {
             file.delete()
             error("Die Aufnahme ist leer oder größer als 50 MB.")
@@ -116,7 +123,12 @@ class MediaRepository @Inject constructor(
                 digest.update(buffer, 0, read)
             }
         }
-        persist(inspectionId, file, mime, questionId, findingId, capturedBy, deviceId, digest.digest().toHex())
+        try {
+            persist(inspectionId, file, mime, questionId, findingId, capturedBy, deviceId, digest.digest().toHex())
+        } catch (e: Exception) {
+            file.delete()
+            throw e
+        }
     }
 
     private suspend fun persist(
@@ -129,7 +141,7 @@ class MediaRepository @Inject constructor(
         deviceId: String,
         checksum: String
     ) {
-        dao.saveMedia(
+        dao.saveInspectionMedia(
             MediaAttachmentEntity(
                 UUID.randomUUID().toString(), inspectionId, questionId, findingId, mime,
                 file.name, file.absolutePath, null, Instant.now().toString(), capturedBy,
