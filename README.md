@@ -33,6 +33,7 @@ Ein ZIP enthält die sechs YAML-Dateien, `package_data.sql` und optional Dateien
 Unterordner, absolute/relative Pfade, doppelte Dateien und zu große Einträge werden abgewiesen.
 Ein leerer `media/`-Ordnereintrag ist zulässig. Alle sechs YAML-Dateien müssen YAML-Objekte
 enthalten; Auswahlschemas benötigen eindeutige, nichtleere Antwortoptionen.
+Doppelte YAML-Schlüssel und doppelte SQL-Antwortschlüssel werden abgewiesen.
 Dateiendung und Dateisignatur müssen zusammenpassen. Diese Prüfung ist kein Virenscanner und
 garantiert nicht, dass die Inhalte ungefährlich sind. Importierte Medien liegen im privaten
 App-Speicher; die ZIP-Datei wird nicht in beliebige Pfade entpackt.

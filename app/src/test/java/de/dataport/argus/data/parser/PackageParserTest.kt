@@ -73,6 +73,28 @@ class PackageParserTest {
     }
 
     @Test
+    fun rejectsDuplicateYamlMappingKeys() {
+        val definition = files.getValue("checklist_definition.yaml")
+            .replace("question: Frage?", "question: Frage?\n        question: Andere Frage?")
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("checklist_definition.yaml" to definition))
+        }
+        val schema = "schemas:\n  text:\n    type: text\n  text:\n    type: integer"
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("form_schema.yaml" to schema))
+        }
+    }
+
+    @Test
+    fun rejectsDuplicateSqlAnswerKeys() {
+        val sql = files.getValue("package_data.sql") +
+            "\nINSERT INTO package_answers (question_id, field_id, value_json) VALUES ('q1', 'answer', '\"Andere\"');"
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("package_data.sql" to sql))
+        }
+    }
+
+    @Test
     fun rejectsUnknownSchema() {
         val invalid = files.getValue("checklist_definition.yaml").replace("response_schema: text", "response_schema: missing")
         assertThrows(PackageImportException::class.java) {

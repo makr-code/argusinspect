@@ -275,7 +275,11 @@ class PackageParser @Inject constructor() {
         val missing = requiredFiles - files.keys
         if (missing.isNotEmpty()) throw PackageImportException("Pflichtdateien fehlen: ${missing.sorted().joinToString()}")
         try {
-            val settings = LoadSettings.builder().setMaxAliasesForCollections(0).setCodePointLimit(MAX_TEXT_FILE_SIZE).build()
+            val settings = LoadSettings.builder()
+                .setAllowDuplicateKeys(false)
+                .setMaxAliasesForCollections(0)
+                .setCodePointLimit(MAX_TEXT_FILE_SIZE)
+                .build()
             fun document(name: String): Map<*, *> =
                 Load(settings).loadFromString(files.getValue(name)) as? Map<*, *>
                     ?: throw PackageImportException("$name muss ein YAML-Objekt enthalten.")
@@ -410,6 +414,7 @@ class PackageParser @Inject constructor() {
         val statements = splitSqlStatements(script)
         val metadata = linkedMapOf<String, String>()
         val answers = mutableListOf<PackageAnswer>()
+        val answerKeys = mutableSetOf<Pair<String, String>>()
         var metadataTable = false
         var answersTable = false
         val createMetadata = Regex(
@@ -448,7 +453,7 @@ class PackageParser @Inject constructor() {
                             } catch (_: Exception) {
                                 throw PackageImportException("Eine Antwort in der SQL-Datei enthält ungültiges JSON.")
                             }
-                            if (answers.any { it.questionId == questionId && it.fieldId == fieldId }) {
+                            if (!answerKeys.add(questionId to fieldId)) {
                                 throw PackageImportException("Eine Antwort ist in der SQL-Datei mehrfach vorhanden.")
                             }
                             answers += PackageAnswer(questionId, fieldId, value)
