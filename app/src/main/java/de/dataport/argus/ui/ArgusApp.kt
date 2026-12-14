@@ -420,7 +420,13 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                                 Text("Importiert: ${entity.importedAt} · Freigabe: nicht geprüft")
                                 Text("Paketmedien: ${pkg.packagedMedia.size}")
                                 Text("SQL-Antwortdatensätze: ${pkg.packageAnswers.size}")
-                                TextButton(onClick = { pendingPackage = pkg }) { Text("Kontrolle starten") }
+                                val sealed = pkg.inspectionStatus in setOf("completed", "sealed", "archived")
+                                TextButton(
+                                    enabled = !sealed,
+                                    onClick = { pendingPackage = pkg }
+                                ) {
+                                    Text(if (sealed) "Abgeschlossene Inspektionsakte" else "Kontrolle starten")
+                                }
                             }
                         }
                     }

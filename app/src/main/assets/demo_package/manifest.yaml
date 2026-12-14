@@ -43,3 +43,5 @@ storage:
   database_contract: database_contract.yaml
   media_contract: media_contract.yaml
   media_directory: media
+  inspection_results: inspection_results.yaml
+  integrity_manifest: integrity.yaml

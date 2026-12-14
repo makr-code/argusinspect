@@ -44,7 +44,8 @@ import kotlinx.coroutines.withContext
  */
 class InspectionExportRepository @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val dao: ArgusDao
+    private val dao: ArgusDao,
+    private val packageWriter: InspectionPackageWriter
 ) {
     suspend fun exportInspection(inspectionId: String, output: OutputStream): Unit =
         withContext(Dispatchers.IO) {
@@ -65,79 +66,9 @@ class InspectionExportRepository @Inject constructor(
                 findings.all { it.inspectionId == inspectionId } &&
                 progress.all { it.inspectionId == inspectionId } &&
                 attachments.all { it.inspectionId == inspectionId }) { "Mismatched inspection data" }
-            val media = attachments.mapIndexed { index, attachment ->
-                val format = mediaFormat(attachment)
-                ExportMedia(attachment, "media/${(index + 1).toString().padStart(4, '0')}.${format.extension}", format)
-            }
-            val sql = inspectionExportSql(inspection, pkg, responses, findings, progress, media)
-            val staged = File.createTempFile("inspection-export-", ".zip", context.cacheDir)
-            try {
-                var total = 0L
-                ZipOutputStream(staged.outputStream()).use { zip ->
-                    zip.putNextEntry(ZipEntry("inspection.sql").apply { time = 0L })
-                    zip.write(sql)
-                    zip.closeEntry()
-                    for (item in media) {
-                        currentCoroutineContext().ensureActive()
-                        openMedia(item.entity.localPath, inspectionId).use { input ->
-                            val header = ByteArray(32)
-                            var headerSize = 0
-                            while (headerSize < header.size) {
-                                val n = input.read(header, headerSize, header.size - headerSize)
-                                if (n < 0) break
-                                if (n == 0) error("Cannot read media")
-                                headerSize += n
-                            }
-                            require(headerSize > 0 && item.format.matches(header.copyOf(headerSize))) {
-                                "Invalid media content: ${item.name}"
-                            }
-                            val text = if (item.format.extension in setOf("txt", "csv")) ExportTextValidator() else null
-                            text?.accept(header, headerSize)
-                            zip.putNextEntry(ZipEntry(item.name).apply { time = 0L })
-                            var size = headerSize.toLong()
-                            total += size
-                            require(total <= MAX_TOTAL_MEDIA_BYTES) { "Export media too large" }
-                            val digest = MessageDigest.getInstance("SHA-256")
-                            digest.update(header, 0, headerSize)
-                            zip.write(header, 0, headerSize)
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                if (n == 0) error("Cannot read media")
-                                size += n
-                                total += n
-                                require(size <= MAX_MEDIA_BYTES && total <= MAX_TOTAL_MEDIA_BYTES) {
-                                    "Export media too large"
-                                }
-                                text?.accept(buffer, n)
-                                digest.update(buffer, 0, n)
-                                zip.write(buffer, 0, n)
-                            }
-                            text?.finish()
-                            val checksum = digest.digest().toHex()
-                            require(checksumMatches(item.entity.checksum, checksum)) {
-                                "Media checksum mismatch: ${item.name}"
-                            }
-                            zip.closeEntry()
-                        }
-                    }
-                }
-                staged.inputStream().use { input ->
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        if (read == 0) error("Cannot read staged export")
-                        output.write(buffer, 0, read)
-                    }
-                }
-                output.flush()
-            } finally {
-                staged.delete()
-            }
+            packageWriter.write(
+                inspection, pkg, responses, findings, progress, attachments, output
+            )
         }
 
     private fun openMedia(path: String, inspectionId: String): InputStream {

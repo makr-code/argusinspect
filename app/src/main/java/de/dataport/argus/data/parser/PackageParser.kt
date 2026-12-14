@@ -5,6 +5,7 @@ import de.dataport.argus.domain.model.InspectionSectionContext
 import de.dataport.argus.domain.model.FieldSchema
 import de.dataport.argus.domain.model.MeasureUpdate
 import de.dataport.argus.domain.model.MeasureUpdateType
+import de.dataport.argus.domain.model.InspectionResults
 import de.dataport.argus.domain.model.PackageAnswer
 import de.dataport.argus.domain.model.PackageMedia
 import de.dataport.argus.domain.model.Question
@@ -14,6 +15,7 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
@@ -29,7 +31,8 @@ class PackageImportException(message: String) : Exception(message)
 class PackageParser @Inject constructor(
     private val presentationParser: PresentationParser = PresentationParser(),
     private val sectionContextParser: SectionContextParser = SectionContextParser(),
-    private val measureUpdateParser: MeasureUpdateParser = MeasureUpdateParser()
+    private val measureUpdateParser: MeasureUpdateParser = MeasureUpdateParser(),
+    private val inspectionResultParser: InspectionResultParser = InspectionResultParser()
 ) {
     companion object {
         private const val MANIFEST_PATH = "manifest.yaml"
@@ -122,6 +125,9 @@ class PackageParser @Inject constructor(
                 }
                 files[path] = decodeUtf8(staged.readBytes())
             }
+            layout.integrityManifest?.let { path ->
+                validateIntegrityManifest(files.getValue(path), stagedEntries.filterKeys { it != path })
+            }
             nonReferenced.keys.sorted().forEach { path ->
                 val extension = path.substringAfterLast('.', "").lowercase()
                 val mediaType = allowedMedia[extension]
@@ -167,7 +173,18 @@ class PackageParser @Inject constructor(
                     path.substringAfterLast('/'),
                     mediaType,
                     target?.absolutePath.orEmpty(),
-                    path
+                    path,
+                    staged.inputStream().use { input ->
+                        val sha = MessageDigest.getInstance("SHA-256")
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            if (read == 0) error("Die Mediendatei kann nicht gelesen werden.")
+                            sha.update(buffer, 0, read)
+                        }
+                        sha.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    }
                 )
             }
             return parse(files, media)
@@ -467,6 +484,9 @@ class PackageParser @Inject constructor(
             validateInspectionContexts(manifest, sectionContexts)
             validateRelatedHistoryAnswers(sql, sections, sectionContexts, measureUpdates)
             validateMeasureUpdates(manifest, measureUpdates, sectionContexts, media)
+            val inspectionResults = layout.inspectionResults
+                ?.let { inspectionResultParser.parse(files.getValue(it)) }
+            validateInspectionResults(manifest, inspectionResults, sections, media, sql)
             return ChecklistPackage(
                 packageId = sql.metadata.getValue("package_id"),
                 packageVersion = sql.metadata.getValue("package_version"),
@@ -482,6 +502,11 @@ class PackageParser @Inject constructor(
                 sectionContexts = sectionContexts,
                 measureUpdates = measureUpdates,
                 packageAnswers = sql.answers,
+                inspectionResults = inspectionResults,
+                inspectionId = (manifest["inspection_package"] as? Map<*, *>)
+                    ?.get("inspection_id") as? String ?: "",
+                inspectionStatus = (manifest["inspection_package"] as? Map<*, *>)
+                    ?.get("status") as? String ?: "",
                 packagedMedia = media,
                 presentation = presentation,
                 databaseContract = databaseContract,
@@ -513,11 +538,15 @@ class PackageParser @Inject constructor(
         val mediaContract: String,
         val mediaDirectory: String,
         val sectionDocuments: List<SectionDocumentLayout>,
-        val measureUpdates: String?
+        val measureUpdates: String?,
+        val inspectionResults: String?,
+        val integrityManifest: String?
     ) {
         fun referencedFiles() = listOf(
             checklistDefinition, formSchema, packageData, uiDefinition, databaseContract, mediaContract, MANIFEST_PATH
-        ) + sectionDocuments.flatMap { listOfNotNull(it.history, it.preAssignment) } + listOfNotNull(measureUpdates)
+        ) + sectionDocuments.flatMap { listOfNotNull(it.history, it.preAssignment) } +
+            listOfNotNull(measureUpdates, inspectionResults)
+            + listOfNotNull(integrityManifest)
     }
 
     private data class SectionDocumentLayout(
@@ -552,10 +581,29 @@ class PackageParser @Inject constructor(
             validateArchivePath(value, false)
             return value
         }
+        fun Map<*, *>.optionalPath(name: String): String? {
+            if (!containsKey(name)) return null
+            return (this[name] as? String)
+                ?.takeIf(String::isNotBlank)
+                ?.also { validateArchivePath(it, false) }
+                ?: throw PackageImportException("Pfad '$name' fehlt oder ist ungültig.")
+        }
 
         val structure = map("structure")
         val presentation = map("presentation")
         val storage = map("storage")
+        val unknownStorage = storage.keys.filterNot {
+            it in setOf(
+                "database_contract", "media_contract", "media_directory",
+                "inspection_results", "integrity_manifest"
+            )
+        }
+        if (unknownStorage.isNotEmpty()) {
+            throw PackageImportException(
+                "Unbekannte Storage-Eigenschaft: " +
+                    unknownStorage.map(Any?::toString).sorted().joinToString()
+            )
+        }
         val unknownStructure = structure.keys.filterNot {
             it in setOf(
                 "checklist_definition", "form_schema", "package_data",
@@ -616,6 +664,8 @@ class PackageParser @Inject constructor(
         }
         val mediaDirectory = storage.path("media_directory").removeSuffix("/")
         if (mediaDirectory.isEmpty()) throw PackageImportException("Der Medien-Ablagepfad ist ungültig.")
+        val inspectionResults = storage.optionalPath("inspection_results")
+        val integrityManifest = storage.optionalPath("integrity_manifest")
         return PackageLayout(
             checklistDefinition = structure.path("checklist_definition"),
             formSchema = structure.path("form_schema"),
@@ -625,7 +675,9 @@ class PackageParser @Inject constructor(
             mediaContract = storage.path("media_contract"),
             mediaDirectory = mediaDirectory,
             sectionDocuments = sectionDocuments,
-            measureUpdates = measureUpdates
+            measureUpdates = measureUpdates,
+            inspectionResults = inspectionResults,
+            integrityManifest = integrityManifest
         )
     }
 
@@ -652,6 +704,137 @@ class PackageParser @Inject constructor(
             checklist["checklist_version"] != sql.metadata["checklist_version"]
         ) {
             throw PackageImportException("Die Checklistenidentität in Manifest und Paketdaten stimmt nicht überein.")
+        }
+    }
+
+    private fun validateInspectionResults(
+        manifest: Map<*, *>,
+        results: InspectionResults?,
+        sections: List<Section>,
+        media: List<PackageMedia>,
+        sql: ParsedSql
+    ) {
+        if (results == null) return
+        val inspection = manifest["inspection_package"] as? Map<*, *>
+            ?: throw PackageImportException("inspection_results benötigt inspection_package.")
+        if (results.inspection.inspectionId != inspection["inspection_id"] ||
+            results.inspection.facilityId != inspection["facility_id"] ||
+            results.inspection.packageId != inspection["inspection_id"] ||
+            results.inspection.status != inspection["status"] ||
+            results.inspection.packageVersion != sql.metadata["package_version"]
+        ) {
+            throw PackageImportException("inspection_results stimmt nicht mit dem Manifest überein.")
+        }
+        if (results.inspection.completedAt.isBlank()) {
+            throw PackageImportException("inspection_results benötigt completed_at.")
+        }
+        val sectionByQuestion = sections.flatMap { section ->
+            section.questions.map { it.id to section.id }
+        }.toMap()
+        val sectionIds = sections.map { it.id }.toSet()
+        if (results.responses.any {
+                sectionByQuestion[it.questionId] != it.sectionId
+            }
+        ) {
+            throw PackageImportException("inspection_results referenziert unbekannte Prüfpunkte oder Abschnitte.")
+        }
+        if (results.findings.any { it.sectionId != null && it.sectionId !in sectionIds }) {
+            throw PackageImportException("inspection_results referenziert unbekannte Feststellungsabschnitte.")
+        }
+        if (results.sectionProgress.any { it.sectionId !in sectionIds }) {
+            throw PackageImportException("inspection_results referenziert unbekannten Abschnittsfortschritt.")
+        }
+        val findingIds = results.findings.map { it.findingId }.toSet()
+        if (findingIds.size != results.findings.size) {
+            throw PackageImportException("inspection_results enthält doppelte Feststellungs-IDs.")
+        }
+        val responseIds = results.responses.map {
+            Triple(it.sectionId, it.questionId, it.fieldId)
+        }.toSet()
+        if (responseIds.size != results.responses.size) {
+            throw PackageImportException("inspection_results enthält doppelte Antworten.")
+        }
+        val progressIds = results.sectionProgress.map { it.sectionId }.toSet()
+        if (progressIds.size != results.sectionProgress.size) {
+            throw PackageImportException("inspection_results enthält doppelten Abschnittsfortschritt.")
+        }
+        if (results.media.map { it.mediaId }.toSet().size != results.media.size) {
+            throw PackageImportException("inspection_results enthält doppelte Medien-IDs.")
+        }
+        if (results.inspection.status in setOf("completed", "sealed", "archived")) {
+            val resultAnswers = results.responses.associate {
+                it.questionId to it.fieldId to it.valueJson
+            }
+            val sqlAnswers = sql.answers.associate {
+                it.questionId to it.fieldId to it.valueJson
+            }
+            if (resultAnswers != sqlAnswers) {
+                throw PackageImportException(
+                    "Versiegelte inspection_results und package_data enthalten unterschiedliche Antworten."
+                )
+            }
+        }
+        results.media.forEach { item ->
+            val packaged = media.firstOrNull {
+                it.archivePath == item.archivePath && it.mediaType == item.mediaType
+            } ?: throw PackageImportException("inspection_results referenziert eine fehlende Mediendatei.")
+            if (packaged.checksum != item.checksum) {
+                throw PackageImportException("inspection_results enthält eine falsche Medien-Checksumme.")
+            }
+            val targets = listOfNotNull(item.questionId, item.findingId).size
+            if (targets != 1 ||
+                (item.questionId != null && item.questionId !in sectionByQuestion) ||
+                (item.findingId != null && item.findingId !in findingIds)
+            ) {
+                throw PackageImportException("inspection_results enthält ein ungültiges Medienziel.")
+            }
+        }
+    }
+
+    private fun validateIntegrityManifest(content: String, entries: Map<String, File>) {
+        val root = parseYamlDocument(content, "integrity")
+        if (root.keys.any { it !in setOf("schema_version", "files") }) {
+            throw PackageImportException("Integrity enthält unbekannte Eigenschaften.")
+        }
+        if (root["schema_version"]?.toString() != "1.0") {
+            throw PackageImportException("Die Integrity-Schema-Version wird nicht unterstützt.")
+        }
+        val files = root["files"] as? List<*>
+            ?: throw PackageImportException("integrity.files muss eine Liste sein.")
+        val checksums = files.associate { raw ->
+            val item = raw as? Map<*, *>
+                ?: throw PackageImportException("integrity.files enthält einen ungültigen Eintrag.")
+            if (item.keys.any { it !in setOf("path", "sha256") }) {
+                throw PackageImportException("Integrity-Eintrag enthält unbekannte Eigenschaften.")
+            }
+            val path = (item["path"] as? String)?.takeIf(String::isNotBlank)
+                ?: throw PackageImportException("Integrity-Pfad fehlt.")
+            val checksum = (item["sha256"] as? String)
+                ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+                ?: throw PackageImportException("Integrity-Hash für '$path' ist ungültig.")
+            path to checksum
+        }
+        if (checksums.size != files.size) {
+            throw PackageImportException("Integrity enthält doppelte Pfade.")
+        }
+        if (checksums.keys != entries.keys) {
+            throw PackageImportException("Integrity deckt nicht alle Paketdateien ab.")
+        }
+        checksums.forEach { (path, expected) ->
+            val digest = entries.getValue(path).inputStream().use { input ->
+                val sha = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) throw PackageImportException("Integrity-Datei kann nicht gelesen werden.")
+                    sha.update(buffer, 0, read)
+                }
+                sha.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            }
+            if (digest != expected) {
+                throw PackageImportException("Integrität von '$path' ist verletzt.")
+            }
         }
     }
 

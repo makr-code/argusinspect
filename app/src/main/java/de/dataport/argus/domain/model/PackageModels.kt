@@ -18,6 +18,9 @@ data class ChecklistPackage(
     val sectionContexts: Map<String, InspectionSectionContext> = emptyMap(),
     val measureUpdates: List<MeasureUpdate> = emptyList(),
     val packageAnswers: List<PackageAnswer> = emptyList(),
+    val inspectionResults: InspectionResults? = null,
+    val inspectionId: String = "",
+    val inspectionStatus: String = "",
     val packagedMedia: List<PackageMedia> = emptyList(),
     val presentation: PresentationDefinition = defaultPresentationDefinition(),
     @Deprecated("Nur zur Deserialisierung bereits vorhandener Room-Arbeitskopien.")
@@ -34,7 +37,8 @@ data class PackageMedia(
     val fileName: String,
     val mediaType: String,
     val localPath: String,
-    val archivePath: String
+    val archivePath: String,
+    val checksum: String = ""
 )
 
 @Serializable
