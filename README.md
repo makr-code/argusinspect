@@ -26,7 +26,8 @@ Mindestens Android 8.0 (API 26) ist erforderlich.
   Abschnittsstatus und Medienmetadaten.
 - `ui`: Compose-Oberfläche, Navigation und ViewModel mit StateFlow.
 - `sync`: vorbereiteter WorkManager-Worker; die Fake-Synchronisation überträgt keine Daten.
-- `app/src/main/assets/demo_package`: Beispielpaket mit zwei Abschnitten, über die Paketverwaltung importierbar.
+- `app/src/main/assets/demo_package`: importierbares Beispielpaket mit vorausgefüllten Prüfergebnissen,
+  Abweichungsdetails und synthetischen Anlagenfotos zum direkten Ausprobieren.
 
 Ein ZIP enthält die sechs YAML-Dateien, `package_data.sql` und optional Dateien direkt unter
 `media/`. Zugelassen sind JPEG, PNG, WebP, HEIC, MP4, MOV, M4A, MP3, WAV, OGG, PDF, TXT und CSV. Andere Dateitypen,

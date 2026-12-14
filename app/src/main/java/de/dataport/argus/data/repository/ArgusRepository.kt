@@ -10,9 +10,13 @@ import de.dataport.argus.data.local.ChecklistPackageEntity
 import de.dataport.argus.data.local.PackageMetadataEntity
 import de.dataport.argus.data.parser.PackageParser
 import de.dataport.argus.domain.model.ChecklistPackage
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Instant
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -48,10 +52,29 @@ class ArgusRepository @Inject constructor(
     }
 
     suspend fun importDemo() = withContext(Dispatchers.IO) {
-        val files = PackageParser.requiredFiles.associateWith { name ->
-            context.assets.open("demo_package/$name").bufferedReader().use { it.readText() }
+        val mediaDirectory = File(context.filesDir, "package_media/${UUID.randomUUID()}")
+        var saved = false
+        try {
+            val pkg = ByteArrayOutputStream().use { archive ->
+                ZipOutputStream(archive).use { zip ->
+                    PackageParser.requiredFiles.sorted().forEach { name ->
+                        zip.putNextEntry(ZipEntry(name))
+                        context.assets.open("demo_package/$name").use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                    context.assets.list("demo_package/media").orEmpty().sorted().forEach { name ->
+                        zip.putNextEntry(ZipEntry("media/$name"))
+                        context.assets.open("demo_package/media/$name").use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                }
+                parser.readZip(ByteArrayInputStream(archive.toByteArray()), mediaDirectory)
+            }
+            savePackage(pkg)
+            saved = true
+        } finally {
+            if (!saved) mediaDirectory.deleteRecursively()
         }
-        savePackage(parser.parse(files))
     }
 
     private suspend fun savePackage(value: ChecklistPackage) {

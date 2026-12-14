@@ -8,6 +8,10 @@ sections:
         question: "Welches Aktenzeichen ist der Kontrolle zugeordnet?"
         response_schema: short_text
         required: true
+      - id: a02_kontrollanlass
+        question: "Welcher Anlass liegt der Kontrolle zugrunde?"
+        response_schema: short_text
+        required: true
   - id: section_b
     title: "B: Betreiberdatenabgleich"
     questions:
@@ -19,3 +23,44 @@ sections:
         response_schema: compliance_status
         follow_up_schema: standard_deviation
         required: true
+      - id: b02_verantwortliche_person
+        question: "Ist eine verantwortliche Person für den Anlagenbetrieb benannt?"
+        authority_data: "Betriebsverantwortliche Person laut Betreiberangaben"
+        response_schema: compliance_status
+        required: true
+  - id: section_c
+    title: "C: Anlagenbetrieb und Umweltschutz"
+    questions:
+      - id: c01_betriebstagebuch
+        question: "Wird das Betriebstagebuch vollständig und aktuell geführt?"
+        authority_data: "Nachweis über Betriebs- und Wartungsvorgänge"
+        legal_reference:
+          - "Nebenbestimmungen des Genehmigungsbescheids"
+        response_schema: compliance_status
+        follow_up_schema: standard_deviation
+        required: true
+      - id: c02_lagerung
+        question: "Werden wassergefährdende Stoffe ordnungsgemäß gelagert?"
+        authority_data: "Lagerbereich und Auffangvorrichtungen kontrollieren"
+        legal_reference:
+          - "AwSV"
+        response_schema: compliance_status
+        follow_up_schema: standard_deviation
+        required: true
+      - id: c03_wartung
+        question: "Sind die letzten Wartungen dokumentiert?"
+        response_schema: compliance_status
+        required: true
+      - id: c04_pruefumfang
+        question: "Welche Prüfschwerpunkte wurden vor Ort kontrolliert?"
+        response_schema: topics
+        required: true
+  - id: section_d
+    title: "D: Dokumentation und Maßnahmen"
+    questions:
+      - id: d01_nachweise
+        question: "Welche Unterlagen wurden vor Ort eingesehen?"
+        response_schema: short_text
+      - id: d02_fotohinweis
+        question: "Welche Bildnachweise gehören zur Beispieldokumentation?"
+        response_schema: media_reference
