@@ -102,8 +102,8 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
     var permissionQuestionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var permissionFindingTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var recordingVoice by remember { mutableStateOf(false) }
-    var pendingVoiceMediaFileName by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingVoiceMediaInspectionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingVoiceMediaFileName by remember { mutableStateOf<String?>(null) }
+    var pendingVoiceMediaInspectionId by remember { mutableStateOf<String?>(null) }
     var completionReview by remember { mutableStateOf<CompletionReview?>(null) }
     var requestedInspectionId by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectionBeforeStart by rememberSaveable { mutableStateOf<String?>(null) }
@@ -170,7 +170,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             request.file.delete()
         } else {
             Toast.makeText(
-                context, "Aufnahme abgebrochen. Die Datei bleibt erhalten: ${request.file.absolutePath}",
+                context, "Aufnahme abgebrochen. Die Datei wurde nicht zugeordnet und bleibt im App-Speicher.",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -235,10 +235,13 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             }.onFailure {
                 runCatching { voiceRecorder?.release() }
                 voiceRecorder = null
-                voiceFile?.takeIf { file -> file.length() == 0L }?.delete()
+                val failedFile = voiceFile
+                failedFile?.takeIf { file -> file.length() == 0L }?.delete()
                 voiceFile = null
                 recordingVoice = false
-                Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+                val detail = failedFile?.takeIf { file -> file.exists() && file.length() > 0L }
+                    ?.let { "\nDie nicht zugeordnete Datei bleibt im App-Speicher." }.orEmpty()
+                Toast.makeText(context, (it.message ?: "Sprachnotiz konnte nicht gestartet werden.") + detail, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -250,7 +253,10 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
     }
 
     fun capture(extension: String, target: MediaTarget) {
-        if (captureFilePath != null) return
+        if (captureFilePath != null) {
+            Toast.makeText(context, "Eine Aufnahme ist bereits geöffnet.", Toast.LENGTH_SHORT).show()
+            return
+        }
         runCatching {
             val destination = vm.createCaptureFile(target, extension)
             captureFilePath = destination.first.absolutePath
@@ -276,21 +282,31 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
         voiceFile = null
         if (file != null) {
             val target = voiceTarget
-            if ((stopped || file.length() > 0) && target != null) {
+            if (stopped && target != null) {
                 pendingVoiceMediaFileName = file.name
                 pendingVoiceMediaInspectionId = target.inspectionId
                 vm.clearMessage()
                 vm.registerCapturedMedia(file, "m4a", target)
+            } else if (file.length() == 0L) {
+                file.delete()
+            } else {
+                Toast.makeText(
+                    context, "Sprachnotiz konnte nicht abgeschlossen werden. Die nicht zugeordnete Datei bleibt im App-Speicher.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
-            else if (file.length() == 0L) file.delete()
         }
+        voiceTarget = null
     }
 
     fun toggleVoice(target: MediaTarget) {
         if (recordingVoice) {
             stopVoice()
         } else {
-            if (permissionInspectionTarget != null) return
+            if (permissionInspectionTarget != null) {
+                Toast.makeText(context, "Die Mikrofonberechtigung wird bereits geprüft.", Toast.LENGTH_SHORT).show()
+                return
+            }
             permissionInspectionTarget = target.inspectionId
             permissionQuestionTarget = target.questionId
             permissionFindingTarget = target.findingId

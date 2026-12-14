@@ -68,7 +68,8 @@ werden. Noch nicht gespeicherte Eingaben können bei Prozessende verloren gehen.
 Medienergebnisse werden dem beim Start gewählten Prüfpunkt beziehungsweise der Feststellung
 zugeordnet. Abgewiesene Aufnahmen bleiben im privaten Speicher, können aber noch nicht über die
 Oberfläche wiederhergestellt werden. Laufende Sprachaufnahmen überstehen keinen Prozessabbruch;
-offene Aufnahmevorgänge blockieren den Abschluss nach Prozessneustart nicht zuverlässig.
+offene Speichervorgänge werden nicht als dauerhaft ausstehend wiederhergestellt. Eine bei
+Aufnahmeabbruch oder -fehler zurückgelassene Datei ist nicht zugeordnet und wird nicht exportiert.
 Ein vollständiger End-to-End-Test auf Android-Geräten, eine Sicherheits- und Datenschutzfreigabe,
 Zugriffskontrolle, Backup-/Wiederherstellungsstrategie und ein Betriebskonzept stehen aus.
 Der Prototyp darf deshalb nicht für echte behördliche Kontrollen oder sensible Daten eingesetzt werden.

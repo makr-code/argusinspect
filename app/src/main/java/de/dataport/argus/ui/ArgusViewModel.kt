@@ -269,7 +269,7 @@ class ArgusViewModel @Inject constructor(
     }
 
     private fun checkMediaRegistrationAllowed(target: MediaTarget) {
-        check(!mutableSummaryBusy.value && pendingCompletionId != target.inspectionId) {
+        check(pendingCompletionId != target.inspectionId) {
             "Der Kontrollabschluss wird geprüft. Medien können derzeit nicht gespeichert werden."
         }
     }
@@ -295,7 +295,7 @@ class ArgusViewModel @Inject constructor(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error("${e.message}\nDie Aufnahme bleibt erhalten: ${file.absolutePath}")
+                error("${e.message}\nDie nicht zugeordnete Aufnahme bleibt im App-Speicher.")
             }
         }
     }
@@ -324,6 +324,11 @@ class ArgusViewModel @Inject constructor(
     }
 
     fun completeInspection(review: CompletionReview) {
+        if (mutableSummaryBusy.value) {
+            cancelCompletionReview()
+            mutableMessage.value = "Eine andere Aktion wird noch ausgeführt. Bitte den Abschluss erneut prüfen."
+            return
+        }
         val id = selectedId.value ?: return
         val generation = selectionGeneration
         summaryAction {

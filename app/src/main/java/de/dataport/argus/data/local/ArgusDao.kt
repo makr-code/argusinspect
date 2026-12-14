@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.InspectionValidation
 import de.dataport.argus.domain.model.Question
@@ -111,10 +112,18 @@ interface ArgusDao {
 
     @Transaction
     suspend fun saveInspectionFinding(value: DynamicFindingEntity) {
+        val existing = getFinding(value.findingId)
+        check(existing == null || existing.inspectionId == value.inspectionId) {
+            "Die Feststellung gehört nicht zu dieser Kontrolle."
+        }
         check(markInspectionModified(value.inspectionId, value.createdAt) == 1) {
             "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
         }
-        saveFinding(value)
+        if (existing == null) {
+            insertFinding(value)
+        } else {
+            check(updateFinding(value) == 1) { "Die Feststellung wurde nicht gefunden." }
+        }
     }
 
     @Transaction
@@ -211,8 +220,11 @@ interface ArgusDao {
     @Query("SELECT * FROM DynamicFindingEntity WHERE findingId = :id")
     suspend fun getFinding(id: String): DynamicFindingEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun saveFinding(value: DynamicFindingEntity)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertFinding(value: DynamicFindingEntity)
+
+    @Update
+    suspend fun updateFinding(value: DynamicFindingEntity): Int
 
     @Query("SELECT * FROM MediaAttachmentEntity WHERE inspectionId = :id")
     fun media(id: String): Flow<List<MediaAttachmentEntity>>
