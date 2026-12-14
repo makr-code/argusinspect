@@ -545,8 +545,8 @@ class PackageParser @Inject constructor(
         fun referencedFiles() = listOf(
             checklistDefinition, formSchema, packageData, uiDefinition, databaseContract, mediaContract, MANIFEST_PATH
         ) + sectionDocuments.flatMap { listOfNotNull(it.history, it.preAssignment) } +
-            listOfNotNull(measureUpdates, inspectionResults)
-            + listOfNotNull(integrityManifest)
+            listOfNotNull(measureUpdates, inspectionResults) +
+            listOfNotNull(integrityManifest)
     }
 
     private data class SectionDocumentLayout(

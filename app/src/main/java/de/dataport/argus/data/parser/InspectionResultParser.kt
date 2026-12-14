@@ -124,7 +124,7 @@ class InspectionResultParser @Inject constructor() {
     private fun Map<*, *>.objectValue(name: String, required: Boolean = false): Map<*, *> {
         if (!containsKey(name)) {
             if (required) throw PackageImportException("Inspection-Results-Eigenschaft '$name' fehlt.")
-            return emptyMap()
+            return emptyMap<Any?, Any?>()
         }
         return this[name] as? Map<*, *>
             ?: throw PackageImportException("Inspection-Results-Eigenschaft '$name' muss ein YAML-Objekt sein.")
