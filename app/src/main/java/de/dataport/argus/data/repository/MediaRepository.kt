@@ -14,6 +14,9 @@ import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 class MediaRepository @Inject constructor(
@@ -51,6 +54,7 @@ class MediaRepository @Inject constructor(
         val directory = File(context.filesDir, "media/$inspectionId")
         if (!directory.exists() && !directory.mkdirs()) error("Der Medienordner kann nicht erstellt werden.")
         val file = File(directory, "${UUID.randomUUID()}.$extension")
+        var persisted = false
         try {
             val input = context.contentResolver.openInputStream(uri) ?: error("Die Datei kann nicht gelesen werden.")
             val digest = MessageDigest.getInstance("SHA-256")
@@ -75,9 +79,13 @@ class MediaRepository @Inject constructor(
             if (extension in setOf("txt", "csv") && !file.inputStream().use(TextMediaValidator::isValid)) {
                 error("Die Textdatei enthält ungültige oder nicht zugelassene Daten.")
             }
-            persist(inspectionId, file, mime, questionId, findingId, capturedBy, deviceId, digest.digest().toHex())
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                persist(inspectionId, file, mime, questionId, findingId, capturedBy, deviceId, digest.digest().toHex())
+                persisted = true
+            }
         } catch (e: Exception) {
-            file.delete()
+            if (!persisted) file.delete()
             throw e
         }
     }
@@ -123,10 +131,15 @@ class MediaRepository @Inject constructor(
                 digest.update(buffer, 0, read)
             }
         }
+        var persisted = false
         try {
-            persist(inspectionId, file, mime, questionId, findingId, capturedBy, deviceId, digest.digest().toHex())
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                persist(inspectionId, file, mime, questionId, findingId, capturedBy, deviceId, digest.digest().toHex())
+                persisted = true
+            }
         } catch (e: Exception) {
-            file.delete()
+            if (!persisted) file.delete()
             throw e
         }
     }
