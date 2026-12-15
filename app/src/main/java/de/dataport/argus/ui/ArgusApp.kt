@@ -552,29 +552,37 @@ fun ArgusApp(
                         val sectionFindings = findings.filter { it.sectionId == section.id }
                         PresentationSurface(sectionPresentation.container) {
                             Column(visibility.sectionModifier(section.id).padding(12.dp)) {
-                                val summary = sectionSummary(
-                                    sectionPresentation.summaryFields,
-                                    sectionStatus,
-                                    answered,
-                                    section.questions.size,
-                                    section.questions.count {
-                                        responseValue(responses, it.id, "answer") == "Abweichung"
-                                    },
-                                    section.questions.count {
-                                        responseValue(responses, it.id, "answer") == "Nicht prüfbar"
-                                    },
-                                    sectionFindings.size
-                                )
+                                val deviations = section.questions.count {
+                                    responseValue(responses, it.id, "answer") == "Abweichung"
+                                }
+                                val notCheckable = section.questions.count {
+                                    responseValue(responses, it.id, "answer") == "Nicht prüfbar"
+                                }
                                 if (activePresentation.sectionLayout == SectionLayout.ACCORDION) {
-                                    TextButton(
-                                        onClick = { expanded = !expanded },
-                                    ) {
-                                        Text(listOf(section.title, summary).filter(String::isNotBlank).joinToString(" · "))
-                                    }
+                                    SectionHeader(
+                                        title = section.title,
+                                        expanded = expanded,
+                                        status = sectionStatus,
+                                        answered = answered,
+                                        questionCount = section.questions.size,
+                                        deviations = deviations,
+                                        notCheckable = notCheckable,
+                                        findings = sectionFindings.size,
+                                        fields = sectionPresentation.summaryFields,
+                                        onToggle = { expanded = !expanded }
+                                    )
                                 } else {
-                                    Text(
-                                        listOf(section.title, summary).filter(String::isNotBlank).joinToString(" · "),
-                                        style = MaterialTheme.typography.titleMedium
+                                    SectionHeader(
+                                        title = section.title,
+                                        expanded = true,
+                                        status = sectionStatus,
+                                        answered = answered,
+                                        questionCount = section.questions.size,
+                                        deviations = deviations,
+                                        notCheckable = notCheckable,
+                                        findings = sectionFindings.size,
+                                        fields = sectionPresentation.summaryFields,
+                                        onToggle = null
                                     )
                                 }
                                 if (activePresentation.sectionLayout == SectionLayout.SEQUENTIAL || expanded) {
@@ -636,7 +644,31 @@ fun ArgusApp(
                                         media,
                                         activePackage.schemas
                                     )
-                                    warnings.forEach { Text("• $it", color = MaterialTheme.colorScheme.error) }
+                                    if (warnings.isNotEmpty()) {
+                                        Card(
+                                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = MaterialTheme.colorScheme.errorContainer
+                                            )
+                                        ) {
+                                            Column(
+                                                Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    "${warnings.size} offene Angabe${if (warnings.size == 1) "" else "n"}",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                                )
+                                                warnings.forEach {
+                                                    Text(
+                                                        "• $it",
+                                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     Button(
                                         enabled = !readOnly,
                                         onClick = { vm.confirmSection(section.id, warnings.isNotEmpty(), warnings) }
@@ -948,7 +980,7 @@ private fun sectionWarnings(
     return InspectionValidation.persistedSectionWarnings(questions, answerMap, questionIdsWithMedia, schemas)
 }
 
-private fun sectionSummary(
+internal fun sectionSummary(
     fields: List<SectionSummaryField>,
     status: String,
     answered: Int,
@@ -965,6 +997,87 @@ private fun sectionSummary(
         SectionSummaryField.FINDINGS -> "Feststellungen: $findings"
     }
 }.joinToString(" · ")
+
+@Composable
+private fun SectionHeader(
+    title: String,
+    expanded: Boolean,
+    status: String,
+    answered: Int,
+    questionCount: Int,
+    deviations: Int,
+    notCheckable: Int,
+    findings: Int,
+    fields: List<SectionSummaryField>,
+    onToggle: (() -> Unit)?
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleLarge)
+                Text(
+                    sectionStatusLabel(status),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = when (status) {
+                        "bearbeitet" -> MaterialTheme.colorScheme.primary
+                        "unvollstaendig" -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+            if (onToggle != null) {
+                TextButton(onClick = onToggle) {
+                    Text(if (expanded) "Einklappen" else "Öffnen")
+                }
+            }
+        }
+        if (questionCount > 0 && SectionSummaryField.PROGRESS in fields) {
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { answered.toFloat() / questionCount.toFloat() },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text("$answered von $questionCount Prüfpunkten beantwortet", style = MaterialTheme.typography.bodySmall)
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (SectionSummaryField.DEVIATIONS in fields) {
+                StatusChip("Abweichungen", deviations, deviations > 0)
+            }
+            if (SectionSummaryField.NOT_CHECKABLE in fields) {
+                StatusChip("Nicht prüfbar", notCheckable, notCheckable > 0)
+            }
+            if (SectionSummaryField.FINDINGS in fields) {
+                StatusChip("Feststellungen", findings, findings > 0)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusChip(label: String, count: Int, attention: Boolean) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (attention) MaterialTheme.colorScheme.errorContainer
+            else MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Text(
+            "$label: $count",
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = if (attention) MaterialTheme.colorScheme.onErrorContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
 
 internal fun usesSegmentedAnswerControl(type: String, layout: QuestionLayout): Boolean =
     layout == QuestionLayout.COMPACT && type in setOf("radio", "checkbox_group")
