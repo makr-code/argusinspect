@@ -12,6 +12,7 @@ class MediaTargetTest {
         val dao = FakeMediaDao()
         dao.saveInspectionMedia(attachment(questionId = "question-one"))
         assertEquals("one", dao.saved.single().inspectionId)
+        assertEquals("in_bearbeitung", dao.progress["section"]?.status)
         assertThrows(IllegalStateException::class.java) {
             runBlocking { dao.saveInspectionMedia(attachment(questionId = "question-from-other-package")) }
         }
@@ -30,6 +31,7 @@ class MediaTargetTest {
         assertEquals(0, dao.modifications)
         dao.saveInspectionMedia(attachment(findingId = "own"))
         assertEquals("own", dao.saved.single().findingId)
+        assertEquals("in_bearbeitung", dao.progress["section-two"]?.status)
     }
 
     @Test
@@ -54,6 +56,7 @@ class MediaTargetTest {
         assertEquals(1, dao.saved.size)
         assertEquals(null, dao.pending)
         assertEquals(false, dao.lastModification == "now")
+        assertEquals("in_bearbeitung", dao.progress["section"]?.status)
 
         dao.current = dao.current.copy(status = "completed")
         dao.pending = pending()

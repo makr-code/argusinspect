@@ -643,21 +643,31 @@ interface ArgusDao {
                 pending.questionId == value.questionId &&
                 pending.findingId == value.findingId
         ) { "Die vorgemerkte Aufnahme stimmt nicht mit dem Speicherziel überein." }
-        validateMediaTarget(pending.inspectionId, pending.questionId, pending.findingId)
+        val inspection = validateMediaTarget(
+            pending.inspectionId, pending.questionId, pending.findingId
+        )
         check(markInspectionModified(value.inspectionId, Instant.now().toString()) == 1) {
             "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
         }
         saveMedia(value)
+        findMediaTargetSectionId(inspection, value.questionId, value.findingId)?.let { sectionId ->
+            saveProgress(SectionProgressEntity(value.inspectionId, sectionId, "in_bearbeitung"))
+        }
         deletePendingMedia(pendingId)
     }
 
     @Transaction
     suspend fun saveInspectionMedia(value: MediaAttachmentEntity) {
-        validateMediaTarget(value.inspectionId, value.questionId, value.findingId)
+        val inspection = validateMediaTarget(
+            value.inspectionId, value.questionId, value.findingId
+        )
         check(markInspectionModified(value.inspectionId, value.capturedAt) == 1) {
             "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
         }
         saveMedia(value)
+        findMediaTargetSectionId(inspection, value.questionId, value.findingId)?.let { sectionId ->
+            saveProgress(SectionProgressEntity(value.inspectionId, sectionId, "in_bearbeitung"))
+        }
     }
 
     @Transaction
