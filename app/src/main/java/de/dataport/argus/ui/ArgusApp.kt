@@ -754,30 +754,48 @@ fun ArgusApp(
                         Text("Kontrolle wird geladen …")
                         TextButton(onClick = { leaveSummary() }) { Text("Zurück") }
                     } else {
-                    Text("Kontrollstatus: ${activeInspection.status}")
-                    Text("Aktenzeichen: ${activeInspection.fileNumber}")
-                    Text("Kontrollzeitraum: ${activeInspection.startedAt} – ${activeInspection.completedAt ?: "läuft"}")
-                    Text("Paket: ${activeInspection.packageVersion} · Checkliste: ${activeInspection.checklistVersion}")
-                    listOf("Erfüllt", "Abweichung", "Nicht prüfbar", "Nicht anwendbar").forEach { status ->
-                        Text("$status: ${responses.count { it.fieldId == "answer" && responseValue(responses, it.questionId, "answer") == status }}")
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Kontrollübersicht", style = MaterialTheme.typography.titleLarge)
+                            Text("Aktenzeichen: ${activeInspection.fileNumber.ifBlank { "Nicht angegeben" }}")
+                            Text("Status: ${inspectionStatusLabel(activeInspection.status)}")
+                            Text("Zeitraum: ${inspectionDate(activeInspection.startedAt)} – ${activeInspection.completedAt?.let(::inspectionDate) ?: "läuft"}")
+                            Text("Paket: ${activeInspection.packageVersion} · Checkliste: ${activeInspection.checklistVersion}")
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("Erfüllt", "Abweichung", "Nicht prüfbar", "Nicht anwendbar").forEach { status ->
+                                    val count = responses.count {
+                                        it.fieldId == "answer" &&
+                                            responseValue(responses, it.questionId, "answer") == status
+                                    }
+                                    StatusChip(status, count, status == "Abweichung" && count > 0)
+                                }
+                            }
+                            Text("Zusatzfeststellungen: ${findings.size}")
+                            Text("Medien und Dateien: ${media.size}")
+                            Text("Prüfbedarf bei Zusatzfeststellungen: ${findings.count { inspectionJsonText(it.actionRequiredJson).isNotBlank() }}")
+                            Text("Prüfbedarf bei Prüfpunkten: ${responses.count { it.fieldId == "action_required" && inspectionJsonText(it.valueJson).isNotBlank() }}")
+                            Text("Nachzureichende Unterlagen: nicht gesondert erfasst")
+                        }
                     }
-                    Text("Zusatzfeststellungen: ${findings.size}")
-                    Text("Medien und Dateien: ${media.size}")
-                    Text("Handlungs- oder Prüfbedarf bei Zusatzfeststellungen: ${findings.count { inspectionJsonText(it.actionRequiredJson).isNotBlank() }}")
-                    Text("Handlungs- oder Prüfbedarf bei Prüfpunkten: ${responses.count { it.fieldId == "action_required" && inspectionJsonText(it.valueJson).isNotBlank() }}")
-                    Text("Nachzureichende Unterlagen: nicht gesondert erfasst")
                     if (recordingVoice) {
                         TextButton(onClick = { stopVoice() }) { Text("Laufende Sprachnotiz stoppen") }
                     }
                     if (voiceRegistrationPending) {
                         Text("Sprachnotiz wird gespeichert …")
                     }
-                    OutlinedTextField(
-                        if (readOnly && !draft.dirty) activeInspection.requiredFollowUp else draft.followUp,
-                        { vm.editSummary(followUp = it) },
-                        label = { Text("Nachkontrollbedarf / weitere Hinweise") },
-                        readOnly = readOnly || summaryBusy
-                    )
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Bewertung", style = MaterialTheme.typography.titleLarge)
+                            OutlinedTextField(
+                                if (readOnly && !draft.dirty) activeInspection.requiredFollowUp else draft.followUp,
+                                { vm.editSummary(followUp = it) },
+                                label = { Text("Nachkontrollbedarf / weitere Hinweise") },
+                                readOnly = readOnly || summaryBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                     if (readOnly) {
                         val displayedAssessment = if (draft.dirty) draft.assessment else activeInspection.overallAssessment
                         Text("Abschließende Gesamtbewertung: ${displayedAssessment.ifBlank { "nicht bewertet" }}")
@@ -793,11 +811,19 @@ fun ArgusApp(
                             Text("Entwurf speichern")
                         }
                     }
-                    Text("Synchronisationsstatus: ${activeInspection.syncStatus}")
-                    if (readOnly) {
-                        Text("Die exportierte Inspektionsakte ist unverschlüsselt. Sie kann importiert, aber nicht als neue Kontrolle gestartet werden.")
-                        Button(onClick = { exportPicker.launch("argus-kontrolldaten.zip") }) {
-                            Text("Kontrolldaten als ZIP exportieren")
+                        }
+                    }
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Datenübernahme & Export", style = MaterialTheme.typography.titleLarge)
+                            Text("Synchronisationsstatus: ${inspectionSyncLabel(activeInspection.syncStatus)}")
+                            Text("Es ist kein Backend konfiguriert. Es werden derzeit keine Daten übertragen.")
+                            if (readOnly) {
+                                Text("Die exportierte Inspektionsakte ist unverschlüsselt. Sie kann importiert, aber nicht als neue Kontrolle gestartet werden.")
+                                Button(onClick = { exportPicker.launch("argus-kontrolldaten.zip") }) {
+                                    Text("Kontrolldaten als ZIP exportieren")
+                                }
+                            }
                         }
                     }
                     Button(
