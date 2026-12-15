@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -105,7 +106,7 @@ internal fun AppNavigation(
                         if (showMenu && backStackEntry != null) {
                             IconButton(
                                 onClick = { scope.launch { drawerState.open() } },
-                                modifier = Modifier.semantics {
+                                modifier = Modifier.testTag("main-navigation-open").semantics {
                                     contentDescription = "Hauptnavigation öffnen"
                                 }
                             ) {
@@ -120,7 +121,8 @@ internal fun AppNavigation(
                     ExtendedFloatingActionButton(
                         onClick = { navController.navigate("packages/working") },
                         icon = { Text("+") },
-                        text = { Text("Neue Kontrolle") }
+                        text = { Text("Neue Kontrolle") },
+                        modifier = Modifier.testTag("new-inspection-action")
                     )
                 }
             }
@@ -181,7 +183,9 @@ internal fun NavigationDrawerContent(
                         }
                         close()
                     },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                    modifier = Modifier
+                        .testTag("navigation:${item.route}")
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
                 )
             }
         }

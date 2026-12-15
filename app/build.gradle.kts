@@ -16,10 +16,23 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
+        testInstrumentationRunner = "de.dataport.argus.HiltTestRunner"
     }
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    testOptions {
+        managedDevices {
+            localDevices {
+                create("pixel9Api36") {
+                    device = "Pixel 9"
+                    apiLevel = 36
+                    systemImageSource = "google"
+                    testedAbi = "x86_64"
+                }
+            }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -53,4 +66,13 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.05.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
+    androidTestImplementation("com.google.dagger:hilt-android-testing:2.61")
+    kspAndroidTest("com.google.dagger:hilt-compiler:2.61")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

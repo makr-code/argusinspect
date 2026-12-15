@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import de.dataport.argus.data.local.ChecklistPackageEntity
 import de.dataport.argus.domain.model.ChecklistPackage
@@ -90,7 +91,10 @@ internal fun PackageOverview(
 
     Text("Checklistenpakete", style = MaterialTheme.typography.headlineMedium)
     Button(onClick = onImport) { Text("ZIP-Paket importieren") }
-    TextButton(onClick = { onImportDemo(true) }) { Text("Bearbeitbares Demo-Paket importieren") }
+    TextButton(
+        onClick = { onImportDemo(true) },
+        modifier = Modifier.testTag("import-working-demo")
+    ) { Text("Bearbeitbares Demo-Paket importieren") }
     TextButton(onClick = { onImportDemo(false) }) { Text("Abgeschlossene Demo-Akte importieren") }
     OutlinedTextField(
         value = query,
@@ -123,7 +127,12 @@ internal fun PackageOverview(
                     Text("Paket ${pkg.packageVersion} · Checkliste ${pkg.checklistVersion}")
                     Text("Importiert: ${inspectionDate(entity.importedAt)} · Freigabe: nicht geprüft")
                     Text("Paketmedien: ${pkg.packagedMedia.size} · SQL-Antwortdatensätze: ${pkg.packageAnswers.size}")
-                    TextButton(onClick = { onSelect(pkg, item.archived) }) {
+                    TextButton(
+                        onClick = { onSelect(pkg, item.archived) },
+                        modifier = Modifier.testTag(
+                            "package-select:${pkg.packageId}:${pkg.packageVersion}"
+                        )
+                    ) {
                         Text(if (item.archived) "Inspektionsakte ansehen" else "Kontrolle starten")
                     }
                 }

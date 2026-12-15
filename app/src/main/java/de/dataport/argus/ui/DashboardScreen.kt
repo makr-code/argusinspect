@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import de.dataport.argus.domain.model.ChecklistPackage
 
@@ -48,7 +49,7 @@ internal fun DashboardScreen(
     }
     val snapshot = state.snapshot
     Column(
-        modifier = Modifier.padding(bottom = 80.dp),
+        modifier = Modifier.testTag("dashboard").padding(bottom = 80.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("Arbeitsübersicht", style = MaterialTheme.typography.headlineMedium)

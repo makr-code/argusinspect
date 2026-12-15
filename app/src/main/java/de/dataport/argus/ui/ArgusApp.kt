@@ -62,6 +62,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -512,7 +513,9 @@ fun ArgusApp(
                 TextButton(onClick = {
                     vm.completeInspection(review)
                     completionReview = null
-                }) { Text(if (review.warnings.isEmpty()) "Abschließen" else "Trotzdem abschließen") }
+                }, modifier = Modifier.testTag("inspection-complete-confirm")) {
+                    Text(if (review.warnings.isEmpty()) "Abschließen" else "Trotzdem abschließen")
+                }
             },
             dismissButton = { TextButton(onClick = { completionReview = null; vm.cancelCompletionReview() }) { Text("Zurück") } }
         ) }
@@ -680,6 +683,7 @@ fun ArgusApp(
                                 }
                                 if (activePresentation.sectionLayout == SectionLayout.ACCORDION) {
                                     SectionHeader(
+                                        section.id,
                                         title = section.title,
                                         expanded = expanded,
                                         status = sectionStatus,
@@ -693,6 +697,7 @@ fun ArgusApp(
                                     )
                                 } else {
                                     SectionHeader(
+                                        section.id,
                                         title = section.title,
                                         expanded = true,
                                         status = sectionStatus,
@@ -796,6 +801,7 @@ fun ArgusApp(
                                     }
                                     Button(
                                         enabled = !readOnly,
+                                        modifier = Modifier.testTag("section-confirm:${section.id}"),
                                         onClick = { vm.confirmSection(section.id, warnings.isNotEmpty(), warnings) }
                                     ) {
                                         Text(if (warnings.isNotEmpty()) "Abschnitt als unvollständig markieren" else "Abschnitt als bearbeitet markieren")
@@ -878,7 +884,7 @@ fun ArgusApp(
                     TextButton(onClick = {
                         if (recordingVoice) stopVoice()
                         nav.navigate("summary")
-                    }) { Text("Zusammenfassung") }
+                    }, modifier = Modifier.testTag("inspection-summary")) { Text("Zusammenfassung") }
                     TextButton(onClick = {
                         if (recordingVoice) stopVoice()
                         nav.popBackStack()
@@ -1010,7 +1016,10 @@ fun ArgusApp(
                             Text("Es ist kein Backend konfiguriert. Es werden derzeit keine Daten übertragen.")
                             if (readOnly) {
                                 Text("Die exportierte Inspektionsakte ist unverschlüsselt. Sie kann importiert, aber nicht als neue Kontrolle gestartet werden.")
-                                Button(onClick = { exportPicker.launch("argus-kontrolldaten.zip") }) {
+                                Button(
+                                    onClick = { exportPicker.launch("argus-kontrolldaten.zip") },
+                                    modifier = Modifier.testTag("inspection-export")
+                                ) {
                                     Text("Kontrolldaten als ZIP exportieren")
                                 }
                             }
@@ -1018,6 +1027,7 @@ fun ArgusApp(
                     }
                     Button(
                         enabled = !readOnly && draft.assessment.isNotBlank() && !summaryBusy && !recordingVoice && !voiceRegistrationPending,
+                        modifier = Modifier.testTag("inspection-complete"),
                         onClick = {
                             vm.prepareCompletion { review -> completionReview = review }
                         }
@@ -1091,7 +1101,7 @@ private fun StartDialog(title: String, onDismiss: () -> Unit, onStart: (Inspecti
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(modifier = Modifier.testTag("start-inspection-confirm"), onClick = {
                 onStart(InspectionStartData(fileNumber, reason, person, organisation, operatingState, representative, responsible))
             }) { Text("Kontrolle beginnen") }
         },
@@ -1633,12 +1643,21 @@ private fun ChoiceField(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column {
-        TextButton(enabled = enabled, onClick = { expanded = true }) {
+        TextButton(
+            enabled = enabled,
+            onClick = { expanded = true },
+            modifier = Modifier.testTag("choice:$label")
+        ) {
             Text(if (selected.isBlank()) "$label auswählen" else "$label: $selected")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
-                DropdownMenuItem(text = { Text(option) }, enabled = enabled, onClick = { onSelect(option); expanded = false })
+                DropdownMenuItem(
+                    text = { Text(option) },
+                    enabled = enabled,
+                    onClick = { onSelect(option); expanded = false },
+                    modifier = Modifier.testTag("choice-option:$label:$option")
+                )
             }
         }
     }
@@ -1697,6 +1716,7 @@ internal fun sectionSummary(
 
 @Composable
 private fun SectionHeader(
+    sectionId: String,
     title: String,
     expanded: Boolean,
     status: String,
@@ -1732,7 +1752,10 @@ private fun SectionHeader(
                 }
             }
             if (onToggle != null) {
-                TextButton(onClick = onToggle) {
+                TextButton(
+                    onClick = onToggle,
+                    modifier = Modifier.testTag("section-toggle:$sectionId")
+                ) {
                     Text(if (expanded) "Einklappen" else "Öffnen")
                 }
             }
@@ -1982,7 +2005,9 @@ private fun QuestionCard(
 
     PresentationSurface(presentation.container) {
         Column(
-            Modifier.padding(if (compact) 12.dp else 16.dp),
+            Modifier
+                .testTag("question:${question.id}")
+                .padding(if (compact) 12.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (reviewFieldId != null) {
@@ -2225,7 +2250,9 @@ private fun QuestionAnswerControl(
                     options.forEach { option ->
                         val selected = value == option
                         Surface(
-                            modifier = Modifier.heightIn(min = 48.dp).selectable(
+                            modifier = Modifier
+                                .testTag("answer:${question.id}:$option")
+                                .heightIn(min = 48.dp).selectable(
                                 selected = selected,
                                 enabled = !readOnly,
                                 role = Role.RadioButton,
@@ -2255,7 +2282,9 @@ private fun QuestionAnswerControl(
                 Column(Modifier.selectableGroup()) {
                     options.forEach { option ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
+                            modifier = Modifier.fillMaxWidth()
+                                .testTag("answer:${question.id}:$option")
+                                .heightIn(min = 48.dp).selectable(
                                 selected = value == option,
                                 enabled = !readOnly,
                                 role = Role.RadioButton,

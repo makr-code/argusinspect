@@ -18,11 +18,21 @@ jobs:
           java-version: "17"
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - name: Install Android SDK
-        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platforms;android-36" "system-images;android-36;google_apis;x86_64" "emulator" "platform-tools"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
       - name: Build and test
         run: ./gradlew build
+      - name: Run instrumented tests
+        run: ./gradlew pixel9Api36DebugAndroidTest "-Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect"
+      - name: Upload instrumented test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: argusinspect-instrumented-test-reports
+          path: app/build/reports/androidTests/**/*.*
+          if-no-files-found: warn
+          retention-days: 7
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
