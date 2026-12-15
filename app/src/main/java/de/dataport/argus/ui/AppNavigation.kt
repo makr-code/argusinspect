@@ -2,7 +2,6 @@ package de.dataport.argus.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +25,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,6 +66,7 @@ internal val appDestinations = listOf(
 @Composable
 internal fun AppNavigation(
     navController: NavController,
+    widthSizeClass: WindowWidthSizeClass,
     content: @Composable () -> Unit
 ) {
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -127,23 +128,21 @@ internal fun AppNavigation(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (maxWidth >= 840.dp) {
-            PermanentNavigationDrawer(
-                drawerContent = {
-                    PermanentDrawerSheet(Modifier.width(280.dp)) { drawerContent {} }
-                },
-                content = { body(false) }
-            )
-        } else {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                drawerContent = {
-                    ModalDrawerSheet { drawerContent { scope.launch { drawerState.close() } } }
-                },
-                content = { body(true) }
-            )
-        }
+    if (widthSizeClass == WindowWidthSizeClass.Expanded) {
+        PermanentNavigationDrawer(
+            drawerContent = {
+                PermanentDrawerSheet(Modifier.width(280.dp)) { drawerContent {} }
+            },
+            content = { body(false) }
+        )
+    } else {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            drawerContent = {
+                ModalDrawerSheet { drawerContent { scope.launch { drawerState.close() } } }
+            },
+            content = { body(true) }
+        )
     }
 }
 

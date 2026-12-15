@@ -2,7 +2,6 @@ package de.dataport.argus.ui
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +23,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -96,6 +96,7 @@ internal fun sectionStatusLabel(status: String?, missingStatusLabel: String = "O
 @Composable
 internal fun InspectionNavigation(
     navController: NavController,
+    widthSizeClass: WindowWidthSizeClass,
     inspectionId: String?,
     sections: List<Section>,
     progress: List<SectionProgressEntity>,
@@ -117,8 +118,8 @@ internal fun InspectionNavigation(
         request = SectionNavigationRequest(id, ++sequence)
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 840.dp
+    run {
+        val expanded = widthSizeClass == WindowWidthSizeClass.Expanded
         val drawerContent: @Composable (() -> Unit) -> Unit = { close ->
             NavigationDrawerContent(navController, null, close) {
                 if (onSummary != null) {
@@ -183,7 +184,7 @@ internal fun InspectionNavigation(
                     TopAppBar(
                         title = { Text(title) },
                         navigationIcon = {
-                            if (!wide) {
+                            if (!expanded) {
                                 IconButton(
                                     onClick = { scope.launch { drawerState.open() } },
                                     modifier = Modifier.semantics { contentDescription = "Abschnittsnavigation öffnen" }
@@ -202,7 +203,7 @@ internal fun InspectionNavigation(
                 ) { content(request, visibility) }
             }
         }
-        if (wide) {
+        if (expanded) {
             PermanentNavigationDrawer(
                 drawerContent = {
                     PermanentDrawerSheet(Modifier.width(300.dp)) { drawerContent {} }

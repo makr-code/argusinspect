@@ -27,6 +27,7 @@ import de.dataport.argus.domain.model.PackageMedia
 import de.dataport.argus.domain.model.QuestionLayout
 import de.dataport.argus.domain.model.presentationPlan
 import androidx.navigation.NavController
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -73,6 +74,7 @@ internal fun archiveFieldLabel(field: String): String = when (field) {
 internal fun ArchivedInspectionScreen(
     pkg: ChecklistPackage,
     navController: NavController,
+    widthSizeClass: WindowWidthSizeClass,
     onBack: () -> Unit
 ) {
     var selectedMedia by remember { mutableStateOf<MediaAccessItem?>(null) }
@@ -94,6 +96,7 @@ internal fun ArchivedInspectionScreen(
     }
     InspectionNavigation(
         navController = navController,
+        widthSizeClass = widthSizeClass,
         inspectionId = pkg.packageId,
         sections = pkg.sections,
         progress = progress,

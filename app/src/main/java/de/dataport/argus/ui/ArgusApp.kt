@@ -46,6 +46,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -112,7 +113,10 @@ import kotlinx.serialization.json.contentOrNull
 private data class CaptureRequest(val file: File, val extension: String, val target: MediaTarget)
 
 @Composable
-fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
+fun ArgusApp(
+    windowSizeClass: WindowSizeClass,
+    vm: ArgusViewModel = hiltViewModel()
+) {
     val nav = rememberNavController()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -424,7 +428,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             },
             dismissButton = { TextButton(onClick = { completionReview = null; vm.cancelCompletionReview() }) { Text("Zurück") } }
         ) }
-        AppNavigation(nav) {
+        AppNavigation(nav, windowSizeClass.widthSizeClass) {
         NavHost(navController = nav, startDestination = "home") {
             composable("home") {
                 Page("ARGUS", showTitle = false) {
@@ -477,7 +481,12 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                         TextButton(onClick = { nav.popBackStack() }) { Text("Zurück") }
                     }
                 } else {
-                    ArchivedInspectionScreen(archive, nav, onBack = { nav.popBackStack() })
+                    ArchivedInspectionScreen(
+                        archive,
+                        nav,
+                        windowSizeClass.widthSizeClass,
+                        onBack = { nav.popBackStack() }
+                    )
                 }
             }
             composable("inspections/{filter}") { entry ->
@@ -501,6 +510,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             composable("inspection") {
                 InspectionNavigation(
                     navController = nav,
+                    widthSizeClass = windowSizeClass.widthSizeClass,
                     inspectionId = visibleInspection?.inspectionId,
                     sections = selectedPackage?.sections.orEmpty().takeIf { inspectionDataReady }.orEmpty(),
                     progress = progress,
