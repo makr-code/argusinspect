@@ -82,7 +82,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -170,8 +169,6 @@ fun ArgusApp(
     val developmentAppLockEnabled by vm.developmentAppLockEnabled.collectAsState()
     val backupBusy by vm.backupBusy.collectAsState()
     val restoreReady by vm.restoreReady.collectAsState()
-    val networkObserver = remember(context) { NetworkStatusObserver(context) }
-    val networkStatus by networkObserver.status.collectAsStateWithLifecycle(NetworkStatus.OFFLINE)
     var pendingPackage by remember { mutableStateOf<ChecklistPackage?>(null) }
     var selectedAttachment by remember { mutableStateOf<MediaAccessItem?>(null) }
     var archivePackageId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -822,7 +819,6 @@ fun ArgusApp(
                 Page("ARGUS", showTitle = false) {
                     DashboardScreen(
                         state = dashboard,
-                        networkStatus = networkStatus,
                         onOpenInspection = { id ->
                             requestedInspectionId = id
                             inspectionBeforeStart = null
@@ -830,11 +826,9 @@ fun ArgusApp(
                             vm.select(id)
                             nav.navigate("inspection")
                         },
-                        onStartPackage = { pendingPackage = it },
+                        onStartInspection = { nav.navigate("packages/working") },
                         onShowDrafts = { nav.navigate("inspections/open") },
-                        onShowCompleted = { nav.navigate("inspections/completed") },
-                        onShowPackages = { nav.navigate("packages/all") },
-                        onShowSync = { nav.navigate("inspections/unsynced") }
+                        onShowCompleted = { nav.navigate("inspections/completed") }
                     )
                 }
             }

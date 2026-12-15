@@ -59,7 +59,7 @@ class MainActivityAccessibilityTest {
         compose.onNodeWithTag("main-navigation-open")
             .assertIsDisplayed()
             .assertHasClickAction()
-        compose.onNodeWithTag("new-inspection-action")
+        compose.onNodeWithTag("dashboard-start-inspection")
             .assertIsDisplayed()
             .assertHasClickAction()
     }
@@ -89,7 +89,7 @@ class MainActivityAccessibilityTest {
     @Test
     fun localDemoCanBeStartedAnsweredAndCompleted() {
         compose.waitUntilNodeExists("dashboard")
-        compose.onNodeWithTag("new-inspection-action").performClick()
+        compose.onNodeWithTag("dashboard-start-inspection").performClick()
         compose.waitUntilNodeExists("import-working-demo")
         compose.onNodeWithTag("import-working-demo").performClick()
 

@@ -17,11 +17,8 @@ internal enum class NetworkStatus {
 internal data class DashboardSnapshot(
     val activeInspections: List<InspectionOverviewItem>,
     val completedInspections: List<InspectionOverviewItem>,
-    val workingPackages: List<PackageOverviewItem>,
     val openCount: Int,
-    val completedCount: Int,
-    val unsyncedCount: Int,
-    val packageCount: Int
+    val completedCount: Int
 )
 
 internal fun dashboardSnapshot(
@@ -30,9 +27,6 @@ internal fun dashboardSnapshot(
 ): DashboardSnapshot {
     val inspectionItems = inspectionOverviewItems(inspections, packages)
         .sortedByDescending { it.inspection.lastModifiedAt }
-    val packageItems = packageOverviewItems(packages)
-        .filter { it.pkg != null && !it.archived }
-        .sortedByDescending { it.entity.importedAt }
     return DashboardSnapshot(
         activeInspections = inspectionItems
             .filter { it.inspection.status in setOf("draft", "in_progress") }
@@ -40,10 +34,7 @@ internal fun dashboardSnapshot(
         completedInspections = inspectionItems
             .filter { it.inspection.status == "completed" }
             .take(2),
-        workingPackages = packageItems.take(3),
         openCount = inspections.count { it.status in setOf("draft", "in_progress") },
-        completedCount = inspections.count { it.status == "completed" },
-        unsyncedCount = inspections.count { it.syncStatus != "synced" },
-        packageCount = packageItems.size
+        completedCount = inspections.count { it.status == "completed" }
     )
 }

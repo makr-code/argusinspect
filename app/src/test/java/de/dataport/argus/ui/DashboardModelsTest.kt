@@ -34,18 +34,8 @@ class DashboardModelsTest {
 
         assertEquals(2, snapshot.openCount)
         assertEquals(1, snapshot.completedCount)
-        assertEquals(2, snapshot.unsyncedCount)
-        assertEquals(1, snapshot.packageCount)
         assertEquals("three", snapshot.activeInspections.first().inspection.inspectionId)
-    }
-
-    @Test
-    fun malformedPackagesAreNotOfferedForStarting() {
-        val packages = listOf(
-            ChecklistPackageEntity("broken", "1", "Fehlerhaft", "2026-01-01T00:00:00Z", "{}")
-        )
-
-        assertEquals(0, dashboardSnapshot(emptyList(), packages).packageCount)
+        assertEquals("Paket", snapshot.activeInspections.first().packageTitle)
     }
 
     private fun inspection(id: String, status: String, syncStatus: String, modified: String) =

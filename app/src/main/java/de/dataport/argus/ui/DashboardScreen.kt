@@ -1,121 +1,102 @@
 package de.dataport.argus.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import de.dataport.argus.domain.model.ChecklistPackage
 
 @Composable
 internal fun DashboardScreen(
     state: DashboardUiState,
-    networkStatus: NetworkStatus,
     onOpenInspection: (String) -> Unit,
-    onStartPackage: (ChecklistPackage) -> Unit,
+    onStartInspection: () -> Unit,
     onShowDrafts: () -> Unit,
-    onShowCompleted: () -> Unit,
-    onShowPackages: () -> Unit,
-    onShowSync: () -> Unit
+    onShowCompleted: () -> Unit
 ) {
-    when (state) {
-        DashboardUiState.Loading -> {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Arbeitsübersicht", style = MaterialTheme.typography.headlineMedium)
-                CircularProgressIndicator()
-                Text("Lokaler Arbeitsstand wird geladen …")
-            }
-            return
-        }
-        is DashboardUiState.Error -> {
-            DashboardCard("Arbeitsübersicht konnte nicht geladen werden") {
-                Text(state.message, color = MaterialTheme.colorScheme.error)
-                Text("Die Navigation und vorhandenen lokalen Detailansichten bleiben verfügbar.")
-            }
-            return
-        }
-        is DashboardUiState.Content -> Unit
-    }
-    val snapshot = state.snapshot
     Column(
-        modifier = Modifier.testTag("dashboard").padding(bottom = 80.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (state is DashboardUiState.Content) Modifier.testTag("dashboard")
+                else Modifier
+            ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text("Arbeitsübersicht", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            if (networkStatus == NetworkStatus.ONLINE) "Online · lokale Arbeitskopie"
-            else "Offline · lokale Arbeitskopie weiterhin verfügbar"
-        )
+        when (state) {
+            DashboardUiState.Loading -> {
+                CircularProgressIndicator()
+                Text("Daten werden geladen")
+            }
 
-        DashboardStats(snapshot, onShowDrafts, onShowCompleted, onShowPackages, onShowSync)
+            is DashboardUiState.Error -> {
+                Text(
+                    "Daten konnten nicht geladen werden",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(state.message, color = MaterialTheme.colorScheme.error)
+            }
 
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth >= 700.dp) {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        ActiveInspections(snapshot, onOpenInspection, onShowDrafts)
-                        RecentCompletions(snapshot, onOpenInspection, onShowCompleted)
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        WorkingPackages(snapshot, onStartPackage, onShowPackages)
-                        SyncStatus(snapshot, networkStatus, onShowSync)
-                    }
+            is DashboardUiState.Content -> {
+                Button(
+                    onClick = onStartInspection,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard-start-inspection")
+                ) {
+                    Text("Neue Kontrolle")
                 }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    ActiveInspections(snapshot, onOpenInspection, onShowDrafts)
-                    WorkingPackages(snapshot, onStartPackage, onShowPackages)
-                    RecentCompletions(snapshot, onOpenInspection, onShowCompleted)
-                    SyncStatus(snapshot, networkStatus, onShowSync)
+
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (maxWidth >= 700.dp) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            ActiveInspections(
+                                snapshot = state.snapshot,
+                                onOpen = onOpenInspection,
+                                onShowAll = onShowDrafts,
+                                modifier = Modifier.weight(2f)
+                            )
+                            RecentCompletion(
+                                snapshot = state.snapshot,
+                                onOpen = onOpenInspection,
+                                onShowAll = onShowCompleted,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            ActiveInspections(
+                                snapshot = state.snapshot,
+                                onOpen = onOpenInspection,
+                                onShowAll = onShowDrafts
+                            )
+                            RecentCompletion(
+                                snapshot = state.snapshot,
+                                onOpen = onOpenInspection,
+                                onShowAll = onShowCompleted
+                            )
+                        }
+                    }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun DashboardStats(
-    snapshot: DashboardSnapshot,
-    onShowDrafts: () -> Unit,
-    onShowCompleted: () -> Unit,
-    onShowPackages: () -> Unit,
-    onShowSync: () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatCard(Modifier.weight(1f), snapshot.openCount, "In Bearbeitung", onShowDrafts)
-            StatCard(Modifier.weight(1f), snapshot.completedCount, "Abgeschlossen", onShowCompleted)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatCard(Modifier.weight(1f), snapshot.packageCount, "Startbereite Pakete", onShowPackages)
-            StatCard(Modifier.weight(1f), snapshot.unsyncedCount, "Nicht synchronisiert", onShowSync)
-        }
-    }
-}
-
-@Composable
-private fun StatCard(
-    modifier: Modifier,
-    value: Int,
-    label: String,
-    onClick: () -> Unit
-) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-        Column(Modifier.padding(16.dp)) {
-            Text(value.toString(), style = MaterialTheme.typography.headlineMedium)
-            Text(label, style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onClick) { Text("Anzeigen") }
         }
     }
 }
@@ -124,104 +105,138 @@ private fun StatCard(
 private fun ActiveInspections(
     snapshot: DashboardSnapshot,
     onOpen: (String) -> Unit,
-    onShowAll: () -> Unit
+    onShowAll: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    DashboardCard("Weiterarbeiten", if (snapshot.activeInspections.isEmpty()) "Keine laufende Kontrolle vorhanden." else null) {
-        snapshot.activeInspections.forEach { item ->
-            DashboardItem(
-                item.inspection.fileNumber.ifBlank { "Ohne Aktenzeichen" },
-                listOfNotNull(item.packageTitle, item.facilityName, item.location).joinToString(" · "),
-                "Geändert ${inspectionDate(item.inspection.lastModifiedAt)}",
-                "Öffnen"
-            ) { onOpen(item.inspection.inspectionId) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Weiterarbeiten", style = MaterialTheme.typography.titleLarge)
+        val latest = snapshot.activeInspections.firstOrNull()
+        if (latest == null) {
+            Text("Keine laufende Kontrolle vorhanden.", style = MaterialTheme.typography.bodyMedium)
+            return@Column
         }
-        TextButton(onClick = onShowAll) { Text("Alle Entwürfe") }
+
+        Card(
+            onClick = { onOpen(latest.inspection.inspectionId) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("dashboard-resume-${latest.inspection.inspectionId}"),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer
+            )
+        ) {
+            Column(
+                Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    latest.inspection.fileNumber.ifBlank { "Ohne Aktenzeichen" },
+                    style = MaterialTheme.typography.titleLarge
+                )
+                InspectionSubtitle(latest)
+                Text(
+                    "Zuletzt geändert ${inspectionDate(latest.inspection.lastModifiedAt)}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(4.dp))
+                FilledTonalButton(onClick = { onOpen(latest.inspection.inspectionId) }) {
+                    Text("Fortsetzen")
+                }
+            }
+        }
+
+        snapshot.activeInspections.drop(1).take(2).forEach { item ->
+            CompactInspectionRow(
+                item = item,
+                actionLabel = "Öffnen",
+                testTag = "dashboard-resume-${item.inspection.inspectionId}",
+                onClick = { onOpen(item.inspection.inspectionId) }
+            )
+        }
+
+        if (snapshot.openCount > snapshot.activeInspections.size) {
+            TextButton(
+                onClick = onShowAll,
+                modifier = Modifier.testTag("dashboard-open-drafts")
+            ) {
+                Text("Alle laufenden Kontrollen (${snapshot.openCount})")
+            }
+        }
     }
 }
 
 @Composable
-private fun WorkingPackages(
-    snapshot: DashboardSnapshot,
-    onStart: (ChecklistPackage) -> Unit,
-    onShowAll: () -> Unit
-) {
-    DashboardCard("Startbereite Pakete", if (snapshot.workingPackages.isEmpty()) "Keine bearbeitbaren Pakete importiert." else null) {
-        snapshot.workingPackages.forEach { item ->
-            val pkg = item.pkg ?: return@forEach
-            DashboardItem(
-                pkg.title,
-                listOf(pkg.facilityName, pkg.location).filter(String::isNotBlank).joinToString(" · "),
-                "Version ${pkg.packageVersion} · Checkliste ${pkg.checklistVersion}",
-                "Kontrolle starten"
-            ) { onStart(pkg) }
-        }
-        TextButton(onClick = onShowAll) { Text(if (snapshot.packageCount == 0) "Paket importieren" else "Alle Pakete") }
-    }
-}
-
-@Composable
-private fun RecentCompletions(
+private fun RecentCompletion(
     snapshot: DashboardSnapshot,
     onOpen: (String) -> Unit,
-    onShowAll: () -> Unit
+    onShowAll: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    DashboardCard("Zuletzt abgeschlossen", if (snapshot.completedInspections.isEmpty()) "Noch keine abgeschlossene Kontrolle vorhanden." else null) {
-        snapshot.completedInspections.forEach { item ->
-            DashboardItem(
-                item.inspection.fileNumber.ifBlank { "Ohne Aktenzeichen" },
-                item.packageTitle ?: "Checklistenpaket nicht verfügbar",
-                item.inspection.overallAssessment.ifBlank { "Keine Gesamtbewertung" },
-                "Ansehen"
-            ) { onOpen(item.inspection.inspectionId) }
+    val latest = snapshot.completedInspections.firstOrNull() ?: return
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Zuletzt abgeschlossen",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = onShowAll,
+                modifier = Modifier.testTag("dashboard-open-completed")
+            ) {
+                Text("Alle ansehen")
+            }
         }
-        TextButton(onClick = onShowAll) { Text("Alle abgeschlossenen Kontrollen") }
-    }
-}
-
-@Composable
-private fun SyncStatus(
-    snapshot: DashboardSnapshot,
-    networkStatus: NetworkStatus,
-    onShowAll: () -> Unit
-) {
-    DashboardCard("Synchronisation") {
-        Text(if (networkStatus == NetworkStatus.ONLINE) "Netzwerkverbindung vorhanden." else "Keine validierte Netzwerkverbindung.")
-        Text(
-            if (snapshot.unsyncedCount == 0) "Alle lokalen Kontrollen sind als synchronisiert markiert."
-            else "${snapshot.unsyncedCount} Kontrolle(n) sind nicht synchronisiert."
+        CompactInspectionRow(
+            item = latest,
+            actionLabel = "Ansehen",
+            onClick = { onOpen(latest.inspection.inspectionId) }
         )
-        Text("Das Backend ist noch nicht konfiguriert. Es werden derzeit keine Daten übertragen.")
-        TextButton(onClick = onShowAll) { Text("Status anzeigen") }
     }
 }
 
 @Composable
-private fun DashboardCard(
-    title: String,
-    emptyText: String? = null,
-    content: @Composable () -> Unit
-) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
-            emptyText?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            content()
-        }
-    }
-}
-
-@Composable
-private fun DashboardItem(
-    title: String,
-    subtitle: String,
-    detail: String,
-    action: String,
+private fun CompactInspectionRow(
+    item: InspectionOverviewItem,
+    actionLabel: String,
+    testTag: String? = null,
     onClick: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        if (subtitle.isNotBlank()) Text(subtitle)
-        Text(detail, style = MaterialTheme.typography.bodySmall)
-        TextButton(onClick = onClick) { Text(action) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                item.inspection.fileNumber.ifBlank { "Ohne Aktenzeichen" },
+                style = MaterialTheme.typography.titleMedium
+            )
+            InspectionSubtitle(item)
+            Text(
+                "Geändert ${inspectionDate(item.inspection.lastModifiedAt)}",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        TextButton(onClick = onClick) { Text(actionLabel) }
+    }
+}
+
+@Composable
+private fun InspectionSubtitle(item: InspectionOverviewItem) {
+    val subtitle = listOfNotNull(
+        item.packageTitle,
+        item.facilityName,
+        item.location
+    ).joinToString(" · ")
+    if (subtitle.isNotBlank()) {
+        Text(subtitle, style = MaterialTheme.typography.bodyMedium)
     }
 }
