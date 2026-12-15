@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import de.dataport.argus.data.local.InspectionResponseEntity
 import de.dataport.argus.data.local.SectionProgressEntity
 import de.dataport.argus.domain.model.Section
+import androidx.navigation.NavController
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -94,6 +95,7 @@ internal fun sectionStatusLabel(status: String?, missingStatusLabel: String = "O
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun InspectionNavigation(
+    navController: NavController,
     inspectionId: String?,
     sections: List<Section>,
     progress: List<SectionProgressEntity>,
@@ -101,6 +103,7 @@ internal fun InspectionNavigation(
     reviewFieldId: String?,
     missingStatusLabel: String = "Offen",
     title: String = "Kontrolle",
+    onSummary: (() -> Unit)? = null,
     content: @Composable (SectionNavigationRequest?, SectionVisibility) -> Unit
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -117,19 +120,32 @@ internal fun InspectionNavigation(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
         val drawerContent: @Composable (() -> Unit) -> Unit = { close ->
-            Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
-                Text(
-                    "Abschnitte",
-                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
-                    style = MaterialTheme.typography.titleLarge
-                )
-                HorizontalDivider()
-                if (sections.isEmpty()) {
+            NavigationDrawerContent(navController, null, close) {
+                if (onSummary != null) {
                     Text(
-                        "Keine Abschnitte verfügbar",
-                        modifier = Modifier.padding(24.dp),
-                        style = MaterialTheme.typography.bodyMedium
+                        "Aktuelle Kontrolle",
+                        modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 20.dp, bottom = 4.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
                     )
+                    NavigationDrawerItem(
+                        label = { Text("Zusammenfassung & Abschluss") },
+                        selected = false,
+                        onClick = {
+                            onSummary()
+                            close()
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                    )
+                }
+                Text(
+                    "Abschnitte dieser Kontrolle",
+                    modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 20.dp, bottom = 4.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (sections.isEmpty()) {
+                    Text("Keine Abschnitte verfügbar", modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp))
                 }
                 sections.forEach { section ->
                     val status = sectionStatusLabel(progress.firstOrNull { it.sectionId == section.id }?.status, missingStatusLabel)

@@ -26,6 +26,7 @@ import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.PackageMedia
 import de.dataport.argus.domain.model.QuestionLayout
 import de.dataport.argus.domain.model.presentationPlan
+import androidx.navigation.NavController
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -69,7 +70,11 @@ internal fun archiveFieldLabel(field: String): String = when (field) {
 }
 
 @Composable
-internal fun ArchivedInspectionScreen(pkg: ChecklistPackage, onBack: () -> Unit) {
+internal fun ArchivedInspectionScreen(
+    pkg: ChecklistPackage,
+    navController: NavController,
+    onBack: () -> Unit
+) {
     var selectedMedia by remember { mutableStateOf<MediaAccessItem?>(null) }
     val results = pkg.inspectionResults
     val answers = remember(pkg) { archiveResponses(pkg) }
@@ -88,6 +93,7 @@ internal fun ArchivedInspectionScreen(pkg: ChecklistPackage, onBack: () -> Unit)
         MediaAccessLink(item, label) { selectedMedia = item }
     }
     InspectionNavigation(
+        navController = navController,
         inspectionId = pkg.packageId,
         sections = pkg.sections,
         progress = progress,

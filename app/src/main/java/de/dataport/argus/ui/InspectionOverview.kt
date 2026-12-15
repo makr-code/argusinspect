@@ -140,7 +140,7 @@ internal fun InspectionOverview(
     onSelect: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    var filterName by rememberSaveable { mutableStateOf(initialFilter.name) }
+    var filterName by rememberSaveable(initialFilter.name) { mutableStateOf(initialFilter.name) }
     var query by rememberSaveable { mutableStateOf("") }
     val filter = InspectionFilter.valueOf(filterName)
     val items = remember(inspections, packages) {

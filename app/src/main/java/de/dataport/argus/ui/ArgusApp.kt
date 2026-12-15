@@ -424,14 +424,22 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
         NavHost(navController = nav, startDestination = "home") {
             composable("home") {
                 Page("ARGUS", showTitle = false) {
-                    Text("Offline-/Online-Status: ${if (context.hasNetworkConnection()) "online" else "offline"}")
-                    Text("Angemeldete Person: nicht eingerichtet")
-                    Text("Nicht synchronisierte Kontrollen: ${inspections.count { it.syncStatus != "synced" }}")
-                    ActionCard("Neue Kontrolle starten") { nav.navigate("packages/working") }
-                    ActionCard("Entwurf fortsetzen") { nav.navigate("inspections/open") }
-                    ActionCard("Abgeschlossene Kontrollen") { nav.navigate("inspections/completed") }
-                    ActionCard("Checklistenpakete verwalten") { nav.navigate("packages/all") }
-                    ActionCard("Synchronisationsstatus") { nav.navigate("inspections/unsynced") }
+                    DashboardScreen(
+                        inspections = inspections,
+                        packages = packages,
+                        onOpenInspection = { id ->
+                            requestedInspectionId = id
+                            inspectionBeforeStart = null
+                            waitingForStartedInspection = false
+                            vm.select(id)
+                            nav.navigate("inspection")
+                        },
+                        onStartPackage = { pendingPackage = it },
+                        onShowDrafts = { nav.navigate("inspections/open") },
+                        onShowCompleted = { nav.navigate("inspections/completed") },
+                        onShowPackages = { nav.navigate("packages/all") },
+                        onShowSync = { nav.navigate("inspections/unsynced") }
+                    )
                 }
             }
             composable("packages/{filter}") { entry ->
@@ -465,7 +473,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                         TextButton(onClick = { nav.popBackStack() }) { Text("Zurück") }
                     }
                 } else {
-                    ArchivedInspectionScreen(archive, onBack = { nav.popBackStack() })
+                    ArchivedInspectionScreen(archive, nav, onBack = { nav.popBackStack() })
                 }
             }
             composable("inspections/{filter}") { entry ->
@@ -488,11 +496,16 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             }
             composable("inspection") {
                 InspectionNavigation(
+                    navController = nav,
                     inspectionId = visibleInspection?.inspectionId,
                     sections = selectedPackage?.sections.orEmpty().takeIf { inspectionDataReady }.orEmpty(),
                     progress = progress,
                     responses = responses,
-                    reviewFieldId = selectedPackage?.presentation?.inspection?.reviewFieldId
+                    reviewFieldId = selectedPackage?.presentation?.inspection?.reviewFieldId,
+                    onSummary = {
+                        if (recordingVoice) stopVoice()
+                        nav.navigate("summary")
+                    }
                 ) { sectionRequest, visibility ->
                 val sectionScrollState = rememberScrollState()
                 Page("Kontrolle", showTitle = false, scrollState = sectionScrollState) {

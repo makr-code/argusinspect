@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -38,15 +39,27 @@ import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import kotlinx.coroutines.launch
 
-private data class AppDestination(val route: String, val label: String, val title: String)
+internal enum class NavigationGroup(val title: String) {
+    WORK("Arbeitsplatz"),
+    INSPECTIONS("Kontrollen"),
+    ADMINISTRATION("Verwaltung")
+}
 
-private val appDestinations = listOf(
-    AppDestination("home", "Start", "ARGUS"),
-    AppDestination("packages/working", "Neue Kontrolle", "Checklistenpakete"),
-    AppDestination("inspections/open", "Entwürfe", "Kontrollen"),
-    AppDestination("inspections/completed", "Abgeschlossene Kontrollen", "Kontrollen"),
-    AppDestination("packages/all", "Checklistenpakete", "Checklistenpakete"),
-    AppDestination("inspections/unsynced", "Synchronisationsstatus", "Kontrollen")
+internal data class AppDestination(
+    val route: String,
+    val label: String,
+    val title: String,
+    val group: NavigationGroup
+)
+
+internal val appDestinations = listOf(
+    AppDestination("home", "Dashboard", "Dashboard", NavigationGroup.WORK),
+    AppDestination("packages/working", "Neue Kontrolle", "Neue Kontrolle", NavigationGroup.INSPECTIONS),
+    AppDestination("inspections/open", "Entwürfe", "Kontrollen", NavigationGroup.INSPECTIONS),
+    AppDestination("inspections/completed", "Abgeschlossene Kontrollen", "Kontrollen", NavigationGroup.INSPECTIONS),
+    AppDestination("packages/all", "Pakete & Import", "Pakete & Import", NavigationGroup.ADMINISTRATION),
+    AppDestination("packages/archived", "Importierte Akten", "Importierte Akten", NavigationGroup.ADMINISTRATION),
+    AppDestination("inspections/unsynced", "Synchronisationsstatus", "Synchronisationsstatus", NavigationGroup.ADMINISTRATION)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -57,7 +70,7 @@ internal fun AppNavigation(
 ) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
-    if (route == "inspection" || route == "complete") {
+    if (route == "inspection" || route == "archive") {
         content()
         return
     }
@@ -72,36 +85,14 @@ internal fun AppNavigation(
     val destination = appDestinations.firstOrNull { effectiveRoute == it.route }
     val title = when {
         route == "archive" -> "Inspektionsakte"
+        route == "summary" -> "Kontrollabschluss"
         route?.startsWith("packages/") == true -> "Checklistenpakete"
         route?.startsWith("inspections/") == true -> "Kontrollen"
         else -> destination?.title ?: "ARGUS"
     }
     val selectedRoute = destination?.route
     val drawerContent: @Composable (() -> Unit) -> Unit = { close ->
-        Column(
-            Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)
-        ) {
-            Text(
-                "ARGUS",
-                modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
-                style = MaterialTheme.typography.titleLarge
-            )
-            HorizontalDivider()
-            appDestinations.forEach { item ->
-                NavigationDrawerItem(
-                    label = { Text(item.label) },
-                    selected = item.route == selectedRoute,
-                    onClick = {
-                        navController.navigate(item.route) {
-                            popUpTo("home") { inclusive = false }
-                            launchSingleTop = true
-                        }
-                        close()
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                )
-            }
-        }
+        NavigationDrawerContent(navController, selectedRoute, close)
     }
     val body: @Composable (Boolean) -> Unit = { showMenu ->
         Scaffold(
@@ -121,6 +112,15 @@ internal fun AppNavigation(
                         }
                     }
                 )
+            },
+            floatingActionButton = {
+                if (effectiveRoute == "home") {
+                    ExtendedFloatingActionButton(
+                        onClick = { navController.navigate("packages/working") },
+                        icon = { Text("+") },
+                        text = { Text("Neue Kontrolle") }
+                    )
+                }
             }
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) { content() }
@@ -144,6 +144,48 @@ internal fun AppNavigation(
                 content = { body(true) }
             )
         }
+    }
+}
+
+@Composable
+internal fun NavigationDrawerContent(
+    navController: NavController,
+    selectedRoute: String?,
+    close: () -> Unit,
+    inspectionSections: @Composable () -> Unit = {}
+) {
+    Column(
+        Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)
+    ) {
+        Text(
+            "ARGUS",
+            modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
+            style = MaterialTheme.typography.titleLarge
+        )
+        HorizontalDivider()
+        NavigationGroup.entries.forEach { group ->
+            Text(
+                group.title,
+                modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 16.dp, bottom = 4.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+            appDestinations.filter { it.group == group }.forEach { item ->
+                NavigationDrawerItem(
+                    label = { Text(item.label) },
+                    selected = item.route == selectedRoute,
+                    onClick = {
+                        navController.navigate(item.route) {
+                            popUpTo("home") { inclusive = false }
+                            launchSingleTop = true
+                        }
+                        close()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+            }
+        }
+        inspectionSections()
     }
 }
 

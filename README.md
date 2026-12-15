@@ -67,10 +67,12 @@ Abschnitts- und Prüfpunkt-Overrides werden gegen die IDs der Checkliste validie
 übersetzt die YAML-Regeln in einen unveränderlichen Renderplan; fachliche Ergebnisse und
 Medienreferenzen werden nicht durch Präsentationsregeln verändert.
 
-Die Kontrolle bietet eine appverwaltete Abschnittsnavigation: Auf schmalen Fenstern öffnet
-die Menüschaltfläche einen Drawer, ab 840 dp steht die Navigation dauerhaft neben dem Inhalt.
-Ein Abschnittseintrag springt zum entsprechenden Abschnitt und öffnet ihn bei Bedarf. Aufbau,
-Reihenfolge und Darstellungsregeln der Prüfpunkte bleiben paketdefiniert. Die angezeigten
+Die App besitzt eine responsive Hauptnavigation: Auf schmalen Fenstern öffnet die Menüschaltfläche
+einen Drawer, ab 840 dp steht sie dauerhaft neben dem Inhalt. Die Sidebar übernimmt Dashboard,
+Kontrolllisten sowie Paket-, Import- und Synchronisationsverwaltung. Während einer aktiven oder
+importierten Kontrolle ergänzt sie dynamisch die Abschnittsnavigation. Ein Abschnittseintrag
+springt zum entsprechenden Abschnitt und öffnet ihn bei Bedarf. Aufbau, Reihenfolge und
+Darstellungsregeln der Prüfpunkte bleiben paketdefiniert. Die angezeigten
 Abschnittseinträge markieren den aktuell sichtbaren Abschnitt; beim Scrollen wird die Markierung
 entsprechend aktualisiert. Außerhalb der Abschnitte ist kein Eintrag markiert. Die angezeigten
 Abschnittsstatus sind die vorhandenen Bearbeitungsstatus und keine Aussage über die fachliche
@@ -100,7 +102,11 @@ ein `questions.overrides.<Prüfpunkt-ID>.layout` überschreibt die Vorgabe. Ohne
 Medienaktionen direkt; weitere Eingaben und Anhänge stehen unter „Details“. Pflichtwarnungen,
 Speicherfehler und vorhandene Anhänge bleiben auch bei geschlossenen Details sichtbar.
 
-Die lokale Kontrollübersicht bietet Suche nach Aktenzeichen, Kontroll- oder Paket-ID, Paketname,
+Die Startseite ist als lokales Dashboard aufgebaut. Sie zeigt den Arbeitsstand, laufende Kontrollen,
+startbereite Pakete, zuletzt abgeschlossene Kontrollen und den derzeit nicht konfigurierten
+Synchronisationsstatus. Direkte Aktionen bleiben kontextbezogen; die Hauptnavigation liegt
+ausschließlich in der Sidebar. Die lokale Kontrollübersicht bietet Suche nach Aktenzeichen,
+Kontroll- oder Paket-ID, Paketname,
 Anlage und Ort sowie Filter für laufende, abgeschlossene und nicht synchronisierte Kontrollen.
 Die Startseitenaktionen öffnen jeweils den passenden Filter; alle Filter lassen sich in der
 Übersicht wechseln. Importierte abgeschlossene Paketakten bleiben unter „Checklistenpakete“
