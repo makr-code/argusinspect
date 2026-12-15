@@ -130,7 +130,11 @@ darauf hin, dass die Synchronisation im Prototyp noch keine Daten überträgt.
 In der Paketübersicht lassen sich vorbereitete Pakete und abgeschlossene Akten filtern sowie nach
 Paket- oder Kontroll-ID, Name, Anlage, Ort und Genehmigung suchen. Nicht lesbare lokale Paketdaten
 werden mit Paket-ID und Fehlerhinweis angezeigt statt stillschweigend ausgeblendet. „Neue Kontrolle
-starten“ öffnet die Übersicht mit dem Filter für bearbeitbare Pakete.
+starten“ öffnet die Übersicht mit dem Filter für bearbeitbare Pakete. Mit „Leere Paketvorlage
+exportieren“ lässt sich eine direkt importierbare v2-Vorlage erzeugen. Sie enthält eine
+ausführliche Anleitung unter `media/ANLEITUNG.txt`; nach dem Ersetzen der dort markierten IDs und
+Inhalte müssen die Dateien wieder als flaches ZIP verpackt und über den normalen Paketimport
+validiert werden.
 
 Das Manifest kann unter `structure.section_contexts` pro Abschnitt separat referenzierte
 `history`- und `pre_assignment`-YAML-Dateien definieren. Ihre Abschnitts- und Prüfpunkte-IDs

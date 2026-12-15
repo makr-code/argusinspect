@@ -327,6 +327,11 @@ fun ArgusApp(
     ) { uri ->
         if (uri != null) vm.exportInspection(uri)
     }
+    val templateExportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) vm.exportPackageTemplate(uri)
+    }
     val protectedExportPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
@@ -838,6 +843,9 @@ fun ArgusApp(
                         packages = packages,
                         initialFilter = PackageFilter.fromRoute(entry.arguments?.getString("filter")),
                         onImport = { zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+                        onExportTemplate = {
+                            templateExportPicker.launch("argus-paketvorlage.zip")
+                        },
                         onImportDemo = { vm.importDemo(working = it) },
                         onSelect = { pkg, archived ->
                             if (archived) {

@@ -76,6 +76,17 @@ class MainActivityAccessibilityTest {
     }
 
     @Test
+    fun packageTemplateExportActionIsAccessible() {
+        compose.waitUntilNodeExists("dashboard")
+        compose.onNodeWithTag("main-navigation-open").performClick()
+        compose.onNodeWithTag("navigation:packages/all").performClick()
+        compose.waitUntilNodeExists("export-package-template")
+        compose.onNodeWithTag("export-package-template")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+    }
+
+    @Test
     fun localDemoCanBeStartedAnsweredAndCompleted() {
         compose.waitUntilNodeExists("dashboard")
         compose.onNodeWithTag("new-inspection-action").performClick()

@@ -23,6 +23,7 @@ import de.dataport.argus.data.repository.ArgusRepository
 import de.dataport.argus.data.repository.EncryptedPackagePasswordRequiredException
 import de.dataport.argus.data.repository.InspectionExportRepository
 import de.dataport.argus.data.repository.MediaRepository
+import de.dataport.argus.data.repository.PackageTemplateRepository
 import de.dataport.argus.diagnostics.DiagnosticLogger
 import de.dataport.argus.diagnostics.DiagnosticEvent
 import de.dataport.argus.diagnostics.DiagnosticOperation
@@ -94,7 +95,8 @@ class ArgusViewModel @Inject constructor(
     private val diagnosticLogger: DiagnosticLogger,
     private val diagnosticReportRepository: DiagnosticReportRepository,
     private val appLockManager: AppLockManager,
-    private val backupRepository: BackupRepository
+    private val backupRepository: BackupRepository,
+    private val packageTemplateRepository: PackageTemplateRepository
 ) : AndroidViewModel(app) {
     val packages = repository.packages.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val inspections = repository.inspections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -144,6 +146,11 @@ class ArgusViewModel @Inject constructor(
     }
 
     fun clearMessage() { mutableMessage.value = null }
+    fun exportPackageTemplate(uri: Uri) = runAction {
+        packageTemplateRepository.exportTemplate(uri)
+        mutableMessage.value = "Leere Paketvorlage wurde als ZIP exportiert."
+    }
+
     fun select(id: String) {
         cancelCompletionReview()
         savedStateHandle["selectedInspectionId"] = id

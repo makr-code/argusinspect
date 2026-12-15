@@ -79,6 +79,7 @@ internal fun PackageOverview(
     packages: List<ChecklistPackageEntity>,
     initialFilter: PackageFilter,
     onImport: () -> Unit,
+    onExportTemplate: () -> Unit,
     onImportDemo: (Boolean) -> Unit,
     onSelect: (ChecklistPackage, Boolean) -> Unit,
     onBack: () -> Unit
@@ -91,6 +92,10 @@ internal fun PackageOverview(
 
     Text("Checklistenpakete", style = MaterialTheme.typography.headlineMedium)
     Button(onClick = onImport) { Text("ZIP-Paket importieren") }
+    Button(
+        onClick = onExportTemplate,
+        modifier = Modifier.testTag("export-package-template")
+    ) { Text("Leere Paketvorlage exportieren") }
     TextButton(
         onClick = { onImportDemo(true) },
         modifier = Modifier.testTag("import-working-demo")
