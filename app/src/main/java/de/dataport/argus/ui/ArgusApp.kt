@@ -78,12 +78,16 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import de.dataport.argus.R
+import de.dataport.argus.data.local.DynamicFindingEntity
+import de.dataport.argus.data.local.FollowUpItemEntity
 import de.dataport.argus.data.local.InspectionResponseEntity
 import de.dataport.argus.data.local.MediaAttachmentEntity
 import de.dataport.argus.data.local.CompletionReview
 import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.DisclosurePresentation
 import de.dataport.argus.domain.model.FollowUpPresentation
+import de.dataport.argus.domain.model.FollowUpKind
+import de.dataport.argus.domain.model.FollowUpStatus
 import de.dataport.argus.domain.model.HistoricalNoticePlacement
 import de.dataport.argus.domain.model.InspectionSectionContext
 import de.dataport.argus.domain.model.InspectionValidation
@@ -96,6 +100,7 @@ import de.dataport.argus.domain.model.QuestionBadge
 import de.dataport.argus.domain.model.QuestionLayout
 import de.dataport.argus.domain.model.ResolvedQuestionPresentation
 import de.dataport.argus.domain.model.ResolvedSectionPresentation
+import de.dataport.argus.domain.model.Section
 import de.dataport.argus.domain.model.SectionLayout
 import de.dataport.argus.domain.model.SectionSummaryField
 import de.dataport.argus.domain.model.inspectionJsonText
@@ -111,6 +116,15 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 private data class CaptureRequest(val file: File, val extension: String, val target: MediaTarget)
+private data class FindingDialogRequest(
+    val initial: DynamicFindingEntity? = null,
+    val sectionId: String? = null
+)
+private data class InspectionMetadataRequest(
+    val inspectionId: String,
+    val initialData: InspectionStartData,
+    val expectedLastModifiedAt: String
+)
 
 @Composable
 fun ArgusApp(
@@ -127,7 +141,9 @@ fun ArgusApp(
     val answerDrafts by vm.answerDrafts.collectAsState()
     val findings by vm.findings.collectAsState()
     val progress by vm.progress.collectAsState()
+    val followUps by vm.followUps.collectAsState()
     val media by vm.media.collectAsState()
+    val pendingMedia by vm.pendingMedia.collectAsState()
     val message by vm.message.collectAsState()
     val summaryDraft by vm.summaryDraft.collectAsState()
     val summaryBusy by vm.summaryBusy.collectAsState()
@@ -138,7 +154,8 @@ fun ArgusApp(
     var selectedAttachment by remember { mutableStateOf<MediaAccessItem?>(null) }
     var archivePackageId by rememberSaveable { mutableStateOf<String?>(null) }
     var archivePackageVersion by rememberSaveable { mutableStateOf<String?>(null) }
-    var findingDialog by rememberSaveable { mutableStateOf(false) }
+    var findingDialog by remember { mutableStateOf<FindingDialogRequest?>(null) }
+    var deletingFinding by remember { mutableStateOf<DynamicFindingEntity?>(null) }
     var mediaInspectionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var mediaQuestionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var mediaFindingTarget by rememberSaveable { mutableStateOf<String?>(null) }
@@ -147,6 +164,7 @@ fun ArgusApp(
     var captureExtension by rememberSaveable { mutableStateOf<String?>(null) }
     var captureQuestionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var captureFindingTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var captureReservationPending by remember { mutableStateOf(false) }
     var voiceRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var voiceFile by remember { mutableStateOf<File?>(null) }
     var voiceTarget by remember { mutableStateOf<MediaTarget?>(null) }
@@ -157,6 +175,7 @@ fun ArgusApp(
     var pendingVoiceMediaFileName by remember { mutableStateOf<String?>(null) }
     var pendingVoiceMediaInspectionId by remember { mutableStateOf<String?>(null) }
     var completionReview by remember { mutableStateOf<CompletionReview?>(null) }
+    var inspectionMetadataRequest by remember { mutableStateOf<InspectionMetadataRequest?>(null) }
     var requestedInspectionId by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectionBeforeStart by rememberSaveable { mutableStateOf<String?>(null) }
     var waitingForStartedInspection by rememberSaveable { mutableStateOf(false) }
@@ -174,6 +193,7 @@ fun ArgusApp(
     val inspectionDataReady = visibleInspection?.let { active ->
         responses.all { it.inspectionId == active.inspectionId } &&
             findings.all { it.inspectionId == active.inspectionId } &&
+            followUps.all { it.inspectionId == active.inspectionId } &&
             media.all { it.inspectionId == active.inspectionId } &&
             progress.all { it.inspectionId == active.inspectionId }
     } == true
@@ -218,11 +238,10 @@ fun ArgusApp(
         if (request == null) return
         if (success) {
             vm.registerCapturedMedia(request.file, request.extension, request.target)
-        } else if (request.file.length() == 0L) {
-            request.file.delete()
         } else {
+            vm.reconcilePendingMedia()
             Toast.makeText(
-                context, "Aufnahme abgebrochen. Die Datei wurde nicht zugeordnet und bleibt im App-Speicher.",
+                context, "Aufnahme abgebrochen. Nicht leere Dateien können unter „Medienwiederherstellung“ zugeordnet werden.",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -269,32 +288,42 @@ fun ArgusApp(
         permissionQuestionTarget = null
         permissionFindingTarget = null
         if (granted && target != null && visibleInspection?.inspectionId == target.inspectionId && !readOnly) {
-            runCatching {
-                val destination = vm.createCaptureFile(target, "m4a")
-                voiceTarget = target
-                voiceFile = destination.first
-                val recorder = MediaRecorder()
-                voiceRecorder = recorder
-                recorder.apply {
-                    setAudioSource(MediaRecorder.AudioSource.MIC)
-                    setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                    setOutputFile(destination.first.absolutePath)
-                    prepare()
-                    start()
-                }
-                recordingVoice = true
-            }.onFailure {
-                runCatching { voiceRecorder?.release() }
-                voiceRecorder = null
-                val failedFile = voiceFile
-                failedFile?.takeIf { file -> file.length() == 0L }?.delete()
-                voiceFile = null
-                recordingVoice = false
-                val detail = failedFile?.takeIf { file -> file.exists() && file.length() > 0L }
-                    ?.let { "\nDie nicht zugeordnete Datei bleibt im App-Speicher." }.orEmpty()
-                Toast.makeText(context, (it.message ?: "Sprachnotiz konnte nicht gestartet werden.") + detail, Toast.LENGTH_LONG).show()
-            }
+            captureReservationPending = true
+            vm.reserveCaptureFile(
+                target,
+                "m4a",
+                onReserved = { destination ->
+                    captureReservationPending = false
+                    runCatching {
+                        voiceTarget = target
+                        voiceFile = destination.first
+                        val recorder = MediaRecorder()
+                        voiceRecorder = recorder
+                        recorder.apply {
+                            setAudioSource(MediaRecorder.AudioSource.MIC)
+                            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                            setOutputFile(destination.first.absolutePath)
+                            prepare()
+                            start()
+                        }
+                        recordingVoice = true
+                    }.onFailure {
+                        runCatching { voiceRecorder?.release() }
+                        voiceRecorder = null
+                        voiceFile = null
+                        recordingVoice = false
+                        vm.reconcilePendingMedia()
+                        Toast.makeText(
+                            context,
+                            (it.message ?: "Sprachnotiz konnte nicht gestartet werden.") +
+                                "\nNicht leere Aufnahmen sind anschließend wiederherstellbar.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                },
+                onFailed = { captureReservationPending = false }
+            )
         }
     }
     val selectedPackage = remember(
@@ -313,23 +342,35 @@ fun ArgusApp(
     val presentationPlan = remember(selectedPackage) { selectedPackage?.presentationPlan() }
 
     fun capture(extension: String, target: MediaTarget) {
-        if (captureFilePath != null) {
+        if (captureFilePath != null || captureReservationPending) {
             Toast.makeText(context, "Eine Aufnahme ist bereits geöffnet.", Toast.LENGTH_SHORT).show()
             return
         }
-        runCatching {
-            val destination = vm.createCaptureFile(target, extension)
-            captureFilePath = destination.first.absolutePath
-            captureInspectionTarget = target.inspectionId
-            captureExtension = extension
-            captureQuestionTarget = target.questionId
-            captureFindingTarget = target.findingId
-            if (extension == "jpg") photoLauncher.launch(destination.second) else videoLauncher.launch(destination.second)
-        }.onFailure {
-            currentCaptureRequest()?.file?.takeIf { file -> file.length() == 0L }?.delete()
-            clearCaptureRequest()
-            Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
-        }
+        captureReservationPending = true
+        vm.reserveCaptureFile(
+            target,
+            extension,
+            onReserved = { destination ->
+                captureReservationPending = false
+                runCatching {
+                    captureFilePath = destination.first.absolutePath
+                    captureInspectionTarget = target.inspectionId
+                    captureExtension = extension
+                    captureQuestionTarget = target.questionId
+                    captureFindingTarget = target.findingId
+                    if (extension == "jpg") {
+                        photoLauncher.launch(destination.second)
+                    } else {
+                        videoLauncher.launch(destination.second)
+                    }
+                }.onFailure {
+                    clearCaptureRequest()
+                    vm.reconcilePendingMedia()
+                    Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+                }
+            },
+            onFailed = { captureReservationPending = false }
+        )
     }
 
     fun stopVoice() {
@@ -347,11 +388,10 @@ fun ArgusApp(
                 pendingVoiceMediaInspectionId = target.inspectionId
                 vm.clearMessage()
                 vm.registerCapturedMedia(file, "m4a", target)
-            } else if (file.length() == 0L) {
-                file.delete()
             } else {
+                vm.reconcilePendingMedia()
                 Toast.makeText(
-                    context, "Sprachnotiz konnte nicht abgeschlossen werden. Die nicht zugeordnete Datei bleibt im App-Speicher.",
+                    context, "Sprachnotiz konnte nicht abgeschlossen werden. Nicht leere Aufnahmen sind wiederherstellbar.",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -363,6 +403,10 @@ fun ArgusApp(
         if (recordingVoice) {
             stopVoice()
         } else {
+            if (captureReservationPending) {
+                Toast.makeText(context, "Eine Aufnahme wird vorbereitet.", Toast.LENGTH_SHORT).show()
+                return
+            }
             if (permissionInspectionTarget != null) {
                 Toast.makeText(context, "Die Mikrofonberechtigung wird bereits geprüft.", Toast.LENGTH_SHORT).show()
                 return
@@ -409,13 +453,37 @@ fun ArgusApp(
                 pendingPackage = null
             }
         }
-        if (findingDialog) FindingDialog(
-            onDismiss = { findingDialog = false },
-            onSave = { findingId, category, location, text, operator, evidence, status, action, responsible, dueDate ->
-                vm.saveFinding(category, location, text, operator, evidence, status, action, responsible, dueDate, findingId)
-                findingDialog = false
-            }
-        )
+        findingDialog?.let { request ->
+            FindingDialog(
+                sections = selectedPackage?.sections.orEmpty(),
+                initial = request.initial,
+                initialSectionId = request.sectionId,
+                onDismiss = { findingDialog = null },
+                onSave = { sectionId, findingId, category, location, text, operator, evidence, status, action, responsible, dueDate ->
+                    vm.saveFinding(
+                        sectionId, category, location, text, operator, evidence, status, action,
+                        responsible, dueDate, findingId
+                    )
+                    findingDialog = null
+                }
+            )
+        }
+        deletingFinding?.let { finding ->
+            AlertDialog(
+                onDismissRequest = { deletingFinding = null },
+                title = { Text("Feststellung löschen") },
+                text = { Text("„${finding.findingText}“ wirklich löschen?") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        vm.deleteFinding(finding.findingId)
+                        deletingFinding = null
+                    }) { Text("Löschen") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deletingFinding = null }) { Text("Abbrechen") }
+                }
+            )
+        }
         completionReview?.let { review -> AlertDialog(
             onDismissRequest = { completionReview = null; vm.cancelCompletionReview() },
             title = { Text("Kontrolle abschließen") },
@@ -428,6 +496,21 @@ fun ArgusApp(
             },
             dismissButton = { TextButton(onClick = { completionReview = null; vm.cancelCompletionReview() }) { Text("Zurück") } }
         ) }
+        inspectionMetadataRequest?.let { request ->
+            InspectionMetadataDialog(
+                initialData = request.initialData,
+                onDismiss = { inspectionMetadataRequest = null },
+                onSave = { data ->
+                    vm.saveInspectionMetadata(
+                        request.inspectionId, data, request.expectedLastModifiedAt
+                    ) {
+                        if (inspectionMetadataRequest?.inspectionId == request.inspectionId) {
+                            inspectionMetadataRequest = null
+                        }
+                    }
+                }
+            )
+        }
         AppNavigation(nav, windowSizeClass.widthSizeClass) {
         NavHost(navController = nav, startDestination = "home") {
             composable("home") {
@@ -507,6 +590,19 @@ fun ArgusApp(
                     )
                 }
             }
+            composable("recovery") {
+                Page("Medienwiederherstellung", showTitle = false) {
+                    PendingMediaScreen(
+                        pendingMedia = pendingMedia,
+                        inspections = inspections,
+                        packages = packages,
+                        onRetry = vm::retryPendingMedia,
+                        onDiscard = vm::discardPendingMedia,
+                        onReconcile = vm::reconcilePendingMedia,
+                        onBack = { nav.popBackStack() }
+                    )
+                }
+            }
             composable("inspection") {
                 InspectionNavigation(
                     navController = nav,
@@ -534,7 +630,10 @@ fun ArgusApp(
                     val activePackage = selectedPackage
                     val activePresentation = presentationPlan
                     Text("Aktenzeichen: ${activeInspection.fileNumber}")
-                    Button(enabled = !readOnly, onClick = { findingDialog = true }) { Text("Feststellung hinzufügen") }
+                    Button(
+                        enabled = !readOnly,
+                        onClick = { findingDialog = FindingDialogRequest() }
+                    ) { Text("Feststellung hinzufügen") }
                     activePackage.sections.forEach { section ->
                         val sectionPresentation = activePresentation.sections[section.id]
                             ?: error("Für Abschnitt '${section.id}' fehlt die Präsentationsdefinition.")
@@ -680,6 +779,12 @@ fun ArgusApp(
                                     ) {
                                         Text(if (warnings.isNotEmpty()) "Abschnitt als unvollständig markieren" else "Abschnitt als bearbeitet markieren")
                                     }
+                                    TextButton(
+                                        enabled = !readOnly,
+                                        onClick = {
+                                            findingDialog = FindingDialogRequest(sectionId = section.id)
+                                        }
+                                    ) { Text("Feststellung in diesem Abschnitt hinzufügen") }
                                 }
                             }
                         }
@@ -689,10 +794,24 @@ fun ArgusApp(
                         Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                             Column(Modifier.padding(12.dp)) {
                                 Text("${finding.category}: ${finding.findingText}")
+                                Text(
+                                    "Abschnitt: " +
+                                        (activePackage.sections.firstOrNull {
+                                            it.id == finding.sectionId
+                                        }?.title ?: "Nicht zugeordnet")
+                                )
                                 Text("Einordnung: ${finding.assessment.ifBlank { "nicht bewertet" }}")
                                 Text("Ort: ${inspectionJsonText(finding.locationJson)}")
                                 finding.evidence.takeIf(String::isNotBlank)?.let { Text("Nachweis: $it") }
                                 if (!readOnly) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        TextButton(onClick = {
+                                            findingDialog = FindingDialogRequest(initial = finding)
+                                        }) { Text("Bearbeiten") }
+                                        TextButton(onClick = { deletingFinding = finding }) {
+                                            Text("Löschen")
+                                        }
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         TextButton(onClick = { capture("jpg", MediaTarget(activeInspection.inspectionId, findingId = finding.findingId)) }) { Text("Foto") }
                                         TextButton(onClick = { capture("mp4", MediaTarget(activeInspection.inspectionId, findingId = finding.findingId)) }) { Text("Video") }
@@ -714,6 +833,15 @@ fun ArgusApp(
                             }
                         }
                     }
+                    FollowUpSection(
+                        items = followUps,
+                        questions = activePackage.sections.flatMap { it.questions },
+                        findings = findings,
+                        readOnly = readOnly,
+                        onAdd = vm::addFollowUp,
+                        onUpdate = vm::updateFollowUp,
+                        onDelete = vm::deleteFollowUp
+                    )
                     TextButton(onClick = {
                         if (recordingVoice) stopVoice()
                         nav.navigate("summary")
@@ -763,6 +891,12 @@ fun ArgusApp(
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Kontrollübersicht", style = MaterialTheme.typography.titleLarge)
                             Text("Aktenzeichen: ${activeInspection.fileNumber.ifBlank { "Nicht angegeben" }}")
+                            Text("Kontrollanlass: ${activeInspection.reason.ifBlank { "Nicht angegeben" }}")
+                            Text("Kontrollierende Person: ${activeInspection.createdBy.ifBlank { "Nicht angegeben" }}")
+                            Text("Behörde / Organisation: ${activeInspection.organisation.ifBlank { "Nicht angegeben" }}")
+                            Text("Betriebszustand: ${activeInspection.operatingState.ifBlank { "Nicht angegeben" }}")
+                            Text("Anwesende Betreibervertretung: ${activeInspection.operatorRepresentative.ifBlank { "Nicht angegeben" }}")
+                            Text("Verantwortliche Person vor Ort: ${activeInspection.responsiblePerson.ifBlank { "Nicht angegeben" }}")
                             Text("Status: ${inspectionStatusLabel(activeInspection.status)}")
                             Text("Zeitraum: ${inspectionDate(activeInspection.startedAt)} – ${activeInspection.completedAt?.let(::inspectionDate) ?: "läuft"}")
                             Text("Paket: ${activeInspection.packageVersion} · Checkliste: ${activeInspection.checklistVersion}")
@@ -782,9 +916,27 @@ fun ArgusApp(
                             Text("Medien und Dateien: ${media.size}")
                             Text("Prüfbedarf bei Zusatzfeststellungen: ${findings.count { inspectionJsonText(it.actionRequiredJson).isNotBlank() }}")
                             Text("Prüfbedarf bei Prüfpunkten: ${responses.count { it.fieldId == "action_required" && inspectionJsonText(it.valueJson).isNotBlank() }}")
-                            Text("Nachzureichende Unterlagen: nicht gesondert erfasst")
+                            FollowUpSummary(followUps)
+                            if (!readOnly) {
+                                TextButton(onClick = {
+                                    inspectionMetadataRequest = InspectionMetadataRequest(
+                                        activeInspection.inspectionId,
+                                        InspectionStartData(
+                                            activeInspection.fileNumber,
+                                            activeInspection.reason,
+                                            activeInspection.createdBy,
+                                            activeInspection.organisation,
+                                            activeInspection.operatingState,
+                                            activeInspection.operatorRepresentative,
+                                            activeInspection.responsiblePerson
+                                        ),
+                                        activeInspection.lastModifiedAt
+                                    )
+                                }) { Text("Kontrolldaten bearbeiten") }
+                            }
                         }
                     }
+                    if (!readOnly) FollowUpCompletionWarning(followUps)
                     if (recordingVoice) {
                         TextButton(onClick = { stopVoice() }) { Text("Laufende Sprachnotiz stoppen") }
                     }
@@ -915,19 +1067,73 @@ private fun StartDialog(title: String, onDismiss: () -> Unit, onStart: (Inspecti
 }
 
 @Composable
-private fun FindingDialog(
+private fun InspectionMetadataDialog(
+    initialData: InspectionStartData,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String, String, String, String, String, String) -> Unit
+    onSave: (InspectionStartData) -> Unit
 ) {
-    var category by rememberSaveable { mutableStateOf("") }
-    var location by rememberSaveable { mutableStateOf("") }
-    var text by rememberSaveable { mutableStateOf("") }
-    var operator by rememberSaveable { mutableStateOf("") }
-    var evidence by rememberSaveable { mutableStateOf("") }
-    var assessment by rememberSaveable { mutableStateOf("") }
-    var action by rememberSaveable { mutableStateOf("") }
-    var responsible by rememberSaveable { mutableStateOf("") }
-    var dueDate by rememberSaveable { mutableStateOf("") }
+    var fileNumber by remember(initialData) { mutableStateOf(initialData.fileNumber) }
+    var reason by remember(initialData) { mutableStateOf(initialData.reason) }
+    var person by remember(initialData) { mutableStateOf(initialData.person) }
+    var organisation by remember(initialData) { mutableStateOf(initialData.organisation) }
+    var operatingState by remember(initialData) { mutableStateOf(initialData.operatingState) }
+    var representative by remember(initialData) { mutableStateOf(initialData.operatorRepresentative) }
+    var responsible by remember(initialData) { mutableStateOf(initialData.responsiblePerson) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Kontrolldaten bearbeiten") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(fileNumber, { fileNumber = it }, label = { Text("Aktenzeichen") })
+                OutlinedTextField(reason, { reason = it }, label = { Text("Kontrollanlass") })
+                OutlinedTextField(person, { person = it }, label = { Text("Kontrollierende Person") })
+                OutlinedTextField(organisation, { organisation = it }, label = { Text("Behörde / Organisation") })
+                OutlinedTextField(operatingState, { operatingState = it }, label = { Text("Betriebszustand") })
+                OutlinedTextField(representative, { representative = it }, label = { Text("Anwesende Betreibervertretung") })
+                OutlinedTextField(responsible, { responsible = it }, label = { Text("Verantwortliche Person vor Ort") })
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(
+                    InspectionStartData(
+                        fileNumber, reason, person, organisation, operatingState,
+                        representative, responsible
+                    )
+                )
+            }) { Text("Speichern") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } }
+    )
+}
+
+@Composable
+private fun FindingDialog(
+    sections: List<Section>,
+    initial: DynamicFindingEntity?,
+    initialSectionId: String?,
+    onDismiss: () -> Unit,
+    onSave: (
+        String, String?, String, String, String, String, String, String, String, String, String
+    ) -> Unit
+) {
+    val key = initial?.findingId ?: "new-${initialSectionId.orEmpty()}"
+    var sectionId by remember(key) {
+        mutableStateOf(initial?.sectionId ?: initialSectionId.orEmpty())
+    }
+    var category by remember(key) { mutableStateOf(initial?.category.orEmpty()) }
+    var location by remember(key) {
+        mutableStateOf(initial?.locationJson?.let(::inspectionJsonText).orEmpty())
+    }
+    var text by remember(key) { mutableStateOf(initial?.findingText.orEmpty()) }
+    var operator by remember(key) { mutableStateOf(initial?.operatorStatement.orEmpty()) }
+    var evidence by remember(key) { mutableStateOf(initial?.evidence.orEmpty()) }
+    var assessment by remember(key) { mutableStateOf(initial?.assessment.orEmpty()) }
+    var action by remember(key) {
+        mutableStateOf(initial?.actionRequiredJson?.let(::inspectionJsonText).orEmpty())
+    }
+    var responsible by remember(key) { mutableStateOf(initial?.responsiblePerson.orEmpty()) }
+    var dueDate by remember(key) { mutableStateOf(initial?.dueDate.orEmpty()) }
     val categories = listOf(
         "Genehmigungsumfang / mögliche Änderung", "Betriebsorganisation", "Immissionsschutz",
         "Gewässer- und Bodenschutz", "Abfall", "Bau, Brandschutz und Sicherheit",
@@ -938,9 +1144,11 @@ private fun FindingDialog(
         "Sofortiger Prüfbedarf", "Weiterer Sachverhalt zu klären"
     )
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("Zusatzfeststellung") },
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Zusatzfeststellung hinzufügen" else "Zusatzfeststellung bearbeiten") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                FindingSectionField(sections, sectionId) { sectionId = it }
                 ChoiceField("Themenbereich", categories, category) { category = it }
                 OutlinedTextField(location, { location = it }, label = { Text("Anlagenbereich / Ort") })
                 OutlinedTextField(text, { text = it }, label = { Text("Tatsächliche Feststellung") })
@@ -953,12 +1161,371 @@ private fun FindingDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = text.isNotBlank(), onClick = {
-                onSave(UUID.randomUUID().toString(), category, location, text, operator, evidence, assessment, action, responsible, dueDate)
+            TextButton(
+                enabled = text.isNotBlank() &&
+                    category.isNotBlank() &&
+                    sections.any { it.id == sectionId },
+                onClick = {
+                    onSave(
+                        sectionId, initial?.findingId, category, location, text, operator,
+                        evidence, assessment, action, responsible, dueDate
+                    )
+                }
+            ) {
+                Text("Speichern")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } }
+    )
+}
+
+@Composable
+private fun FindingSectionField(
+    sections: List<Section>,
+    selectedId: String,
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = sections.firstOrNull { it.id == selectedId }
+    Column {
+        TextButton(onClick = { expanded = true }) {
+            Text(if (selected == null) "Abschnitt auswählen" else "Abschnitt: ${selected.title}")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            sections.forEach { section ->
+                DropdownMenuItem(
+                    text = { Text(section.title) },
+                    onClick = {
+                        onSelect(section.id)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FollowUpSection(
+    items: List<FollowUpItemEntity>,
+    questions: List<Question>,
+    findings: List<DynamicFindingEntity>,
+    readOnly: Boolean,
+    onAdd: (FollowUpKind, String, String, String?, String?, String, String) -> Unit,
+    onUpdate: (FollowUpItemEntity, String, String, FollowUpStatus, String, String, String) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    var showAddDialog by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<FollowUpItemEntity?>(null) }
+    var deleting by remember { mutableStateOf<FollowUpItemEntity?>(null) }
+
+    Text("Nachbearbeitung", style = MaterialTheme.typography.titleMedium)
+    if (!readOnly) {
+        Button(onClick = { showAddDialog = true }) { Text("Nachbearbeitung hinzufügen") }
+    }
+    if (items.isEmpty()) {
+        Text("Keine Nachbearbeitungen erfasst.")
+    } else {
+        items.forEach { item ->
+            val kind = FollowUpKind.fromValue(item.kind)
+            val status = FollowUpStatus.fromValue(item.status)
+            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Column(
+                    Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("${kind.label}: ${item.title.ifBlank { item.description }}", style = MaterialTheme.typography.titleSmall)
+                    if (item.description.isNotBlank() && item.title.isNotBlank()) Text(item.description)
+                    Text("Status: ${status.label}")
+                    Text("Verantwortlich: ${item.responsiblePerson.ifBlank { "nicht angegeben" }}")
+                    Text("Fällig: ${item.dueDate.ifBlank { "keine Frist" }}")
+                    Text("Nachweis: ${item.evidence.ifBlank { "kein Nachweis" }}")
+                    item.questionId?.let { sourceId ->
+                        Text("Prüfpunkt: ${questions.firstOrNull { it.id == sourceId }?.question ?: sourceId}")
+                    }
+                    item.findingId?.let { sourceId ->
+                        val source = findings.firstOrNull { it.findingId == sourceId }
+                        Text("Feststellung: ${source?.findingText ?: sourceId}")
+                    }
+                    if (!readOnly && status.isOutstanding) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { editing = item }) { Text("Bearbeiten") }
+                            TextButton(onClick = { deleting = item }) { Text("Löschen") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        FollowUpDialog(
+            item = null,
+            questions = questions,
+            findings = findings,
+            onDismiss = { showAddDialog = false },
+            onAdd = { kind, title, description, questionId, findingId, responsible, dueDate ->
+                onAdd(kind, title, description, questionId, findingId, responsible, dueDate)
+                showAddDialog = false
+            },
+            onUpdate = onUpdate
+        )
+    }
+    editing?.let { item ->
+        FollowUpDialog(
+            item = item,
+            questions = questions,
+            findings = findings,
+            onDismiss = { editing = null },
+            onAdd = onAdd,
+            onUpdate = { edited, title, description, status, responsible, dueDate, evidence ->
+                onUpdate(edited, title, description, status, responsible, dueDate, evidence)
+                editing = null
+            }
+        )
+    }
+    deleting?.let { item ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Nachbearbeitung löschen") },
+            text = { Text("„${item.title.ifBlank { item.description }}“ wirklich löschen?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDelete(item.followUpId)
+                    deleting = null
+                }) { Text("Löschen") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text("Abbrechen") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun FollowUpDialog(
+    item: FollowUpItemEntity?,
+    questions: List<Question>,
+    findings: List<DynamicFindingEntity>,
+    onDismiss: () -> Unit,
+    onAdd: (FollowUpKind, String, String, String?, String?, String, String) -> Unit,
+    onUpdate: (FollowUpItemEntity, String, String, FollowUpStatus, String, String, String) -> Unit
+) {
+    val isEdit = item != null
+    var kind by remember(item?.followUpId) {
+        mutableStateOf(item?.let { FollowUpKind.fromValue(it.kind) } ?: FollowUpKind.ACTION)
+    }
+    var title by remember(item?.followUpId) { mutableStateOf(item?.title.orEmpty()) }
+    var description by remember(item?.followUpId) { mutableStateOf(item?.description.orEmpty()) }
+    var questionId by remember(item?.followUpId) { mutableStateOf(item?.questionId) }
+    var findingId by remember(item?.followUpId) { mutableStateOf(item?.findingId) }
+    var status by remember(item?.followUpId) {
+        mutableStateOf(item?.let { FollowUpStatus.fromValue(it.status) } ?: FollowUpStatus.OPEN)
+    }
+    val originalStatus = item?.let { FollowUpStatus.fromValue(it.status) } ?: FollowUpStatus.OPEN
+    var responsible by remember(item?.followUpId) { mutableStateOf(item?.responsiblePerson.orEmpty()) }
+    var dueDate by remember(item?.followUpId) { mutableStateOf(item?.dueDate.orEmpty()) }
+    var evidence by remember(item?.followUpId) { mutableStateOf(item?.evidence.orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isEdit) "Nachbearbeitung bearbeiten" else "Nachbearbeitung hinzufügen") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isEdit) {
+                    Text("Art: ${kind.label} (nach Erstellung nicht änderbar)")
+                    item.questionId?.let { source ->
+                        Text("Prüfpunkt: ${questions.firstOrNull { it.id == source }?.question ?: source}")
+                    }
+                    item.findingId?.let { source ->
+                        Text("Feststellung: ${findings.firstOrNull { it.findingId == source }?.findingText ?: source}")
+                    }
+                    if (item.questionId == null && item.findingId == null) Text("Quelle: allgemein")
+                } else {
+                    NamedChoiceField(
+                        "Art",
+                        FollowUpKind.entries.map { it.value to it.label },
+                        kind.value
+                    ) { kind = FollowUpKind.fromValue(it) }
+                    NamedChoiceField(
+                        "Prüfpunkt",
+                        listOf("" to "Kein Prüfpunkt") + questions.map { it.id to it.question },
+                        questionId.orEmpty()
+                    ) {
+                        questionId = it.ifBlank { null }
+                        if (questionId != null) findingId = null
+                    }
+                    NamedChoiceField(
+                        "Feststellung",
+                        listOf("" to "Keine Feststellung") +
+                            findings.map { it.findingId to "${it.category}: ${it.findingText}" },
+                        findingId.orEmpty()
+                    ) {
+                        findingId = it.ifBlank { null }
+                        if (findingId != null) questionId = null
+                    }
+                    Text("Eine Nachbearbeitung kann höchstens einem Prüfpunkt oder einer Feststellung zugeordnet sein.")
+                }
+                OutlinedTextField(
+                    title,
+                    { title = it },
+                    label = { Text("Titel") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    description,
+                    { description = it },
+                    label = { Text("Beschreibung") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    responsible,
+                    { responsible = it },
+                    label = { Text("Verantwortliche Person") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    dueDate,
+                    { dueDate = it },
+                    label = { Text("Fällig am") },
+                    supportingText = { Text("Format: JJJJ-MM-TT; leer möglich") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (isEdit) {
+                    val statusOptions = buildList {
+                        add(originalStatus)
+                        addAll(FollowUpStatus.entries.filter {
+                            originalStatus.canTransitionTo(it)
+                        })
+                    }.distinct()
+                    NamedChoiceField(
+                        "Status",
+                        statusOptions.map { it.value to it.label },
+                        status.value
+                    ) { status = FollowUpStatus.fromValue(it) }
+                    OutlinedTextField(
+                        evidence,
+                        { evidence = it },
+                        label = { Text("Nachweis") },
+                        supportingText = {
+                            Text(
+                                if (status == FollowUpStatus.COMPLETED) {
+                                    "Für den Abschluss ist ein Nachweis erforderlich."
+                                } else {
+                                    "Nachweis oder Fundstelle"
+                                }
+                            )
+                        },
+                        isError = status == FollowUpStatus.COMPLETED && evidence.isBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (item == null) {
+                    onAdd(kind, title, description, questionId, findingId, responsible, dueDate)
+                } else {
+                    onUpdate(item, title, description, status, responsible, dueDate, evidence)
+                }
             }) { Text("Speichern") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } }
     )
+}
+
+private data class FollowUpSummaryState(
+    val total: Int,
+    val byKind: Map<FollowUpKind, Int>,
+    val byStatus: Map<FollowUpStatus, Int>,
+    val outstanding: Int
+)
+
+private fun followUpSummary(items: List<FollowUpItemEntity>): FollowUpSummaryState {
+    val byKind = FollowUpKind.entries.associateWith { kind ->
+        items.count { it.kind == kind.value }
+    }
+    val byStatus = FollowUpStatus.entries.associateWith { status ->
+        items.count { it.status == status.value }
+    }
+    return FollowUpSummaryState(
+        total = items.size,
+        byKind = byKind,
+        byStatus = byStatus,
+        outstanding = byStatus.filterKeys { it.isOutstanding }.values.sum()
+    )
+}
+
+@Composable
+private fun FollowUpSummary(items: List<FollowUpItemEntity>) {
+    val summary = followUpSummary(items)
+    Text("Nachbearbeitung: ${summary.total} gesamt")
+    Text(
+        "Art: " + FollowUpKind.entries.joinToString(" · ") {
+            "${it.label} ${summary.byKind[it] ?: 0}"
+        }
+    )
+    Text(
+        "Status: " + FollowUpStatus.entries.joinToString(" · ") {
+            "${it.label} ${summary.byStatus[it] ?: 0}"
+        }
+    )
+    Text("Noch offen: ${summary.outstanding}")
+}
+
+@Composable
+private fun FollowUpCompletionWarning(items: List<FollowUpItemEntity>) {
+    val outstanding = followUpSummary(items).outstanding
+    if (outstanding == 0) return
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer
+        )
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                "$outstanding Nachbearbeitung${if (outstanding == 1) "" else "en"} noch offen",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            Text(
+                "Offene Nachbearbeitungen werden beim Abschluss als Warnung angezeigt. Der Abschluss bleibt möglich.",
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+        }
+    }
+}
+
+@Composable
+private fun NamedChoiceField(
+    label: String,
+    options: List<Pair<String, String>>,
+    selectedId: String,
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = options.firstOrNull { it.first == selectedId }?.second
+    Column {
+        TextButton(onClick = { expanded = true }) {
+            Text(if (selectedLabel == null) "$label auswählen" else "$label: $selectedLabel")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (id, optionLabel) ->
+                DropdownMenuItem(
+                    text = { Text(optionLabel) },
+                    onClick = {
+                        onSelect(id)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1230,9 +1797,17 @@ private fun AnswerTextField(
     onSave: (String) -> Unit
 ) {
     var value by remember(questionId, fieldId) { mutableStateOf(initialValue) }
+    var lastLocalValue by remember(questionId, fieldId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(initialValue) {
+        if (initialValue != lastLocalValue) value = initialValue
+    }
     OutlinedTextField(
         value = value,
-        onValueChange = { value = it; onSave(it) },
+        onValueChange = {
+            value = it
+            lastLocalValue = it
+            onSave(it)
+        },
         label = { Text(label) },
         modifier = Modifier.fillMaxWidth(),
         readOnly = readOnly,
@@ -1471,7 +2046,7 @@ private fun QuestionCard(
                     }
                 }
             }
-            drafts.filterValues { it.status == AnswerSaveStatus.FAILED }.forEach { (field, draft) ->
+            drafts.filterValues { it.status != AnswerSaveStatus.SAVED }.forEach { (field, draft) ->
                 val label = when (field) {
                     reviewFieldId -> "Prüfstatus"
                     "answer" -> "Antwort"
@@ -1485,12 +2060,27 @@ private fun QuestionCard(
                     "due_date" -> "Frist"
                     else -> field
                 }
-                Text(
-                    "$label konnte nicht gespeichert werden.",
-                    color = MaterialTheme.colorScheme.error
-                )
-                TextButton(enabled = !readOnly, onClick = { onSave(field, draft.valueJson) }) {
-                    Text("$label erneut speichern")
+                when (draft.status) {
+                    AnswerSaveStatus.SAVING -> Text(
+                        "$label wird dauerhaft gespeichert.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    AnswerSaveStatus.RECOVERED -> Text(
+                        "$label wurde wiederhergestellt und wird erneut gespeichert.",
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    AnswerSaveStatus.FAILED -> Text(
+                        "$label konnte nicht gespeichert werden.",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    AnswerSaveStatus.SAVED -> Unit
+                }
+                if (draft.status == AnswerSaveStatus.RECOVERED ||
+                    draft.status == AnswerSaveStatus.FAILED
+                ) {
+                    TextButton(enabled = !readOnly, onClick = { onSave(field, draft.valueJson) }) {
+                        Text("$label erneut speichern")
+                    }
                 }
             }
         }

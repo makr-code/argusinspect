@@ -7,8 +7,14 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.domain.model.FollowUpKind
+import de.dataport.argus.domain.model.FollowUpStatus
 import de.dataport.argus.domain.model.InspectionValidation
 import de.dataport.argus.domain.model.Question
+import de.dataport.argus.domain.model.followUpTitle
+import de.dataport.argus.domain.model.validateFollowUp
+import de.dataport.argus.domain.model.validateFollowUpTransition
+import java.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
@@ -22,7 +28,8 @@ data class CompletionReview(
     val progress: List<SectionProgressEntity>,
     val assessment: String,
     val followUp: String,
-    val warnings: List<String>
+    val warnings: List<String>,
+    val followUps: List<FollowUpItemEntity> = emptyList()
 )
 
 @Dao
@@ -127,6 +134,52 @@ interface ArgusDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertResponses(values: List<InspectionResponseEntity>)
 
+    @Query("""UPDATE InspectionEntity SET fileNumber = :fileNumber, reason = :reason,
+        createdBy = :person, organisation = :organisation, operatingState = :operatingState,
+        operatorRepresentative = :operatorRepresentative, responsiblePerson = :responsiblePerson,
+        lastModifiedAt = :modifiedAt
+        WHERE inspectionId = :id AND status != 'completed'
+        AND lastModifiedAt = :expectedLastModifiedAt""")
+    suspend fun updateInspectionMetadataRow(
+        id: String,
+        fileNumber: String,
+        reason: String,
+        person: String,
+        organisation: String,
+        operatingState: String,
+        operatorRepresentative: String,
+        responsiblePerson: String,
+        expectedLastModifiedAt: String,
+        modifiedAt: String
+    ): Int
+
+    @Transaction
+    suspend fun updateInspectionMetadata(
+        id: String,
+        fileNumber: String,
+        reason: String,
+        person: String,
+        organisation: String,
+        operatingState: String,
+        operatorRepresentative: String,
+        responsiblePerson: String,
+        expectedLastModifiedAt: String,
+        modifiedAt: String
+    ): Int {
+        val updated = updateInspectionMetadataRow(
+            id, fileNumber, reason, person, organisation, operatingState,
+            operatorRepresentative, responsiblePerson, expectedLastModifiedAt, modifiedAt
+        )
+        if (updated == 1) return updated
+        check(updated == 0) { "Mehr als eine Kontrolle wurde aktualisiert." }
+        val current = getInspection(id)
+        check(current != null) { "Die Kontrolle wurde nicht gefunden." }
+        check(current.status != "completed") {
+            "Die Kontrolldaten einer abgeschlossenen Kontrolle können nicht bearbeitet werden."
+        }
+        error("Die Kontrolldaten sind veraltet. Bitte die Kontrolle erneut öffnen und die Eingabe wiederholen.")
+    }
+
     @Transaction
     suspend fun startInspection(value: InspectionEntity, responses: List<InspectionResponseEntity>) {
         insertInspection(value)
@@ -141,6 +194,28 @@ interface ArgusDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveResponse(value: InspectionResponseEntity)
+
+    @Query("SELECT * FROM AnswerDraftEntity WHERE inspectionId = :id ORDER BY questionId, fieldId")
+    fun answerDrafts(id: String): Flow<List<AnswerDraftEntity>>
+
+    @Query("SELECT * FROM AnswerDraftEntity WHERE inspectionId = :id ORDER BY questionId, fieldId")
+    suspend fun getAnswerDrafts(id: String): List<AnswerDraftEntity>
+
+    @Query("""SELECT * FROM AnswerDraftEntity
+        WHERE inspectionId = :inspectionId AND questionId = :questionId AND fieldId = :fieldId""")
+    suspend fun getAnswerDraft(
+        inspectionId: String, questionId: String, fieldId: String
+    ): AnswerDraftEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAnswerDraft(value: AnswerDraftEntity)
+
+    @Query("""DELETE FROM AnswerDraftEntity
+        WHERE inspectionId = :inspectionId AND questionId = :questionId AND fieldId = :fieldId
+        AND revision = :revision""")
+    suspend fun deleteAnswerDraft(
+        inspectionId: String, questionId: String, fieldId: String, revision: Long
+    ): Int
 
     @Query("SELECT * FROM InspectionResponseEntity WHERE inspectionId = :inspectionId AND questionId = :questionId AND fieldId = :fieldId")
     suspend fun getResponse(inspectionId: String, questionId: String, fieldId: String): InspectionResponseEntity?
@@ -162,19 +237,145 @@ interface ArgusDao {
     }
 
     @Transaction
+    suspend fun saveAnswerDraft(value: AnswerDraftEntity) {
+        require(isWellFormedJson(value.valueJson)) {
+            "Der Antwortwert ist kein gültiges JSON."
+        }
+        validateAnswerTarget(
+            value.inspectionId, value.sectionId, value.questionId
+        )
+        val existing = getAnswerDraft(value.inspectionId, value.questionId, value.fieldId)
+        if (existing != null) {
+            check(value.revision >= existing.revision) {
+                "Der Antwortentwurf ist veraltet. Bitte die Antwort erneut öffnen."
+            }
+            check(
+                value.revision != existing.revision ||
+                    (value.valueJson == existing.valueJson && value.sectionId == existing.sectionId)
+            ) {
+                "Der Antwortentwurf wurde mit derselben Revision bereits anders gespeichert."
+            }
+        }
+        check(markInspectionModified(value.inspectionId, value.updatedAt) == 1) {
+            "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
+        }
+        upsertAnswerDraft(value)
+    }
+
+    @Transaction
+    suspend fun commitAnswerDraft(value: AnswerDraftEntity, response: InspectionResponseEntity) {
+        val persisted = getAnswerDraft(value.inspectionId, value.questionId, value.fieldId)
+        check(persisted == value) {
+            "Der Antwortentwurf wurde geändert. Bitte die Antwort erneut öffnen und speichern."
+        }
+        check(
+            response.inspectionId == value.inspectionId &&
+                response.sectionId == value.sectionId &&
+                response.questionId == value.questionId &&
+                response.fieldId == value.fieldId &&
+                response.valueJson == value.valueJson
+        ) { "Die zu speichernde Antwort stimmt nicht mit dem Antwortentwurf überein." }
+        validateAnswerTarget(value.inspectionId, value.sectionId, value.questionId)
+        saveAnswer(response)
+        check(
+            deleteAnswerDraft(
+                value.inspectionId, value.questionId, value.fieldId, value.revision
+            ) == 1
+        ) { "Der Antwortentwurf wurde gleichzeitig geändert. Bitte die Antwort erneut speichern." }
+    }
+
+    @Transaction
+    suspend fun validateAnswerTarget(
+        inspectionId: String, sectionId: String, questionId: String
+    ): InspectionEntity {
+        val inspection = getInspection(inspectionId)
+            ?: error("Die Kontrolle wurde nicht gefunden.")
+        check(inspection.status != "completed") {
+            "Abgeschlossene Kontrollen können nicht bearbeitet werden."
+        }
+        val pkg = getPackage(inspection.packageId, inspection.packageVersion)
+            ?: error("Das Checklistenpaket wurde nicht gefunden.")
+        val checklist = Json.decodeFromString<ChecklistPackage>(pkg.packageJson)
+        check(checklist.sections.any { section ->
+            section.id == sectionId && section.questions.any { it.id == questionId }
+        }) {
+            "Der Prüfpunkt und Abschnitt gehören nicht zur Kontrolle."
+        }
+        return inspection
+    }
+
+    @Transaction
     suspend fun saveInspectionFinding(value: DynamicFindingEntity) {
+        require(value.category.isNotBlank()) { "Eine Kategorie ist erforderlich." }
+        require(value.findingText.isNotBlank()) { "Eine Feststellung ist erforderlich." }
+        require(value.updatedAt.isNotBlank()) { "Der Änderungszeitpunkt ist erforderlich." }
         val existing = getFinding(value.findingId)
         check(existing == null || existing.inspectionId == value.inspectionId) {
             "Die Feststellung gehört nicht zu dieser Kontrolle."
         }
-        check(markInspectionModified(value.inspectionId, value.createdAt) == 1) {
+        check(
+            existing == null ||
+                (existing.createdAt == value.createdAt && existing.createdBy == value.createdBy)
+        ) { "Die Erstellungsdaten einer Feststellung können nicht geändert werden." }
+        val inspection = getInspection(value.inspectionId)
+            ?: error("Die Kontrolle wurde nicht gefunden.")
+        check(inspection.status != "completed") {
             "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
+        }
+        val pkg = getPackage(inspection.packageId, inspection.packageVersion)
+            ?: error("Das Checklistenpaket wurde nicht gefunden.")
+        val checklist = Json.decodeFromString<ChecklistPackage>(pkg.packageJson)
+        if (value.sectionId == null) {
+            require(existing != null && existing.sectionId == null) {
+                "Ein Abschnitt ist für neue Feststellungen erforderlich."
+            }
+        } else {
+            require(value.sectionId.isNotBlank() && checklist.sections.any { it.id == value.sectionId }) {
+                "Der Abschnitt gehört nicht zur Kontrolle."
+            }
+        }
+        check(markInspectionModified(value.inspectionId, value.updatedAt) == 1) {
+            "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
+        }
+        setOfNotNull(existing?.sectionId, value.sectionId).forEach { sectionId ->
+            saveProgress(
+                SectionProgressEntity(value.inspectionId, sectionId, "in_bearbeitung")
+            )
         }
         if (existing == null) {
             insertFinding(value)
         } else {
             check(updateFinding(value) == 1) { "Die Feststellung wurde nicht gefunden." }
         }
+    }
+
+    @Transaction
+    suspend fun deleteInspectionFinding(inspectionId: String, findingId: String) {
+        val finding = getFinding(findingId) ?: error("Die Feststellung wurde nicht gefunden.")
+        check(finding.inspectionId == inspectionId) {
+            "Die Feststellung gehört nicht zu dieser Kontrolle."
+        }
+        val inspection = getInspection(inspectionId)
+            ?: error("Die Kontrolle wurde nicht gefunden.")
+        check(inspection.status != "completed") {
+            "Abgeschlossene Kontrollen können nicht bearbeitet werden."
+        }
+        check(countMediaForFinding(findingId) == 0) {
+            "Eine Feststellung mit verknüpften Aufnahmen kann nicht gelöscht werden."
+        }
+        check(countPendingMediaForFinding(findingId) == 0) {
+            "Eine Feststellung mit nicht zugeordneten Aufnahmen kann nicht gelöscht werden."
+        }
+        check(countFollowUpsForFinding(findingId) == 0) {
+            "Eine Feststellung mit verknüpften Nachbearbeitungen kann nicht gelöscht werden."
+        }
+        check(markInspectionModified(inspectionId, Instant.now().toString()) == 1) {
+            "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
+        }
+        finding.sectionId?.let { sectionId ->
+            saveProgress(SectionProgressEntity(inspectionId, sectionId, "in_bearbeitung"))
+        }
+        check(removeFinding(findingId) == 1) { "Die Feststellung wurde nicht gelöscht." }
     }
 
     @Transaction
@@ -227,6 +428,9 @@ interface ArgusDao {
         check(inspection.overallAssessment == assessment && inspection.requiredFollowUp == followUp) {
             "Der Entwurf wurde geändert. Bitte die Kontrolle erneut öffnen."
         }
+        check(getAnswerDrafts(id).isEmpty()) {
+            "Es gibt noch gespeicherte Antwortentwürfe. Bitte die Antworten erneut öffnen und speichern."
+        }
         val pkg = getPackage(inspection.packageId, inspection.packageVersion)
             ?: error("Das Checklistenpaket wurde nicht gefunden.")
         val checklist = Json.decodeFromString<ChecklistPackage>(pkg.packageJson)
@@ -234,6 +438,10 @@ interface ArgusDao {
         val media = getMedia(id)
         val findings = getFindings(id)
         val progress = getProgress(id)
+        val followUps = getFollowUpItems(id)
+        check(getPendingMediaForInspection(id).isEmpty()) {
+            "Nicht zugeordnete Aufnahmen müssen vor dem Abschluss zugeordnet oder verworfen werden."
+        }
         val warnings = checklist.sections.flatMap { section ->
             val sectionWarnings = sectionWarnings(section.questions, responses, media, checklist)
             val status = progress.firstOrNull { it.sectionId == section.id }?.status
@@ -245,8 +453,13 @@ interface ArgusDao {
                 finding.category, finding.assessment, finding.evidence, finding.operatorStatement,
                 media.any { it.findingId == finding.findingId }
             )
+        } + followUps.filter { FollowUpStatus.fromValue(it.status).isOutstanding }.map { item ->
+            "Nachbearbeitung (${FollowUpKind.fromValue(item.kind).label}): ${followUpTitle(item.title, item.description)} ist offen."
         }
-        return CompletionReview(inspection, pkg.packageJson, responses, media, findings, progress, assessment, followUp, warnings)
+        return CompletionReview(
+            inspection, pkg.packageJson, responses, media, findings, progress,
+            assessment, followUp, warnings, followUps
+        )
     }
 
     @Transaction
@@ -277,14 +490,163 @@ interface ArgusDao {
     @Update
     suspend fun updateFinding(value: DynamicFindingEntity): Int
 
+    @Query("DELETE FROM DynamicFindingEntity WHERE findingId = :findingId")
+    suspend fun removeFinding(findingId: String): Int
+
+    @Query("SELECT COUNT(*) FROM MediaAttachmentEntity WHERE findingId = :findingId")
+    suspend fun countMediaForFinding(findingId: String): Int
+
+    @Query("SELECT COUNT(*) FROM PendingMediaEntity WHERE findingId = :findingId")
+    suspend fun countPendingMediaForFinding(findingId: String): Int
+
+    @Query("SELECT COUNT(*) FROM FollowUpItemEntity WHERE findingId = :findingId")
+    suspend fun countFollowUpsForFinding(findingId: String): Int
+
+    @Query("SELECT * FROM FollowUpItemEntity WHERE inspectionId = :id ORDER BY createdAt, followUpId")
+    fun followUpItems(id: String): Flow<List<FollowUpItemEntity>>
+
+    @Query("SELECT * FROM FollowUpItemEntity WHERE inspectionId = :id ORDER BY createdAt, followUpId")
+    suspend fun getFollowUpItems(id: String): List<FollowUpItemEntity>
+
+    @Query("SELECT * FROM FollowUpItemEntity WHERE followUpId = :itemId")
+    suspend fun getFollowUpItem(itemId: String): FollowUpItemEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertFollowUpItem(value: FollowUpItemEntity)
+
+    @Update
+    suspend fun updateFollowUpItem(value: FollowUpItemEntity): Int
+
+    @Query("DELETE FROM FollowUpItemEntity WHERE followUpId = :itemId")
+    suspend fun removeFollowUpItem(itemId: String): Int
+
+    @Transaction
+    suspend fun saveFollowUpItem(value: FollowUpItemEntity) {
+        validateFollowUp(
+            value.kind, value.title, value.description, value.questionId, value.findingId,
+            value.status, value.dueDate, value.evidence
+        )
+        if (value.questionId != null || value.findingId != null) {
+            validateMediaTarget(value.inspectionId, value.questionId, value.findingId)
+        } else {
+            val inspection = getInspection(value.inspectionId)
+                ?: error("Die Kontrolle wurde nicht gefunden.")
+            check(inspection.status != "completed") {
+                "Abgeschlossene Kontrollen können nicht bearbeitet werden."
+            }
+        }
+
+        val existing = getFollowUpItem(value.followUpId)
+        if (existing == null) {
+            check(value.status == FollowUpStatus.OPEN.value) {
+                "Neue Nachbearbeitungen müssen den Status offen haben."
+            }
+            check(markInspectionModified(value.inspectionId, value.updatedAt) == 1) {
+                "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
+            }
+            insertFollowUpItem(value)
+        } else {
+            check(existing.inspectionId == value.inspectionId) {
+                "Die Nachbearbeitung gehört nicht zu dieser Kontrolle."
+            }
+            check(!FollowUpStatus.fromValue(existing.status).isTerminal) {
+                "Abgeschlossene oder abgebrochene Nachbearbeitungen können nicht geändert werden."
+            }
+            check(
+                existing.kind == value.kind &&
+                    existing.questionId == value.questionId &&
+                    existing.findingId == value.findingId &&
+                    existing.createdAt == value.createdAt &&
+                    existing.createdBy == value.createdBy
+            ) { "Art, Quelle und Erstellungsdaten einer Nachbearbeitung können nicht geändert werden." }
+            validateFollowUpTransition(existing.status, value.status, value.evidence)
+            check(markInspectionModified(value.inspectionId, value.updatedAt) == 1) {
+                "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
+            }
+            check(updateFollowUpItem(value) == 1) { "Die Nachbearbeitung wurde nicht gefunden." }
+        }
+    }
+
+    @Transaction
+    suspend fun deleteFollowUpItem(inspectionId: String, itemId: String) {
+        val item = getFollowUpItem(itemId) ?: error("Die Nachbearbeitung wurde nicht gefunden.")
+        check(item.inspectionId == inspectionId) {
+            "Die Nachbearbeitung gehört nicht zu dieser Kontrolle."
+        }
+        val inspection = getInspection(inspectionId) ?: error("Die Kontrolle wurde nicht gefunden.")
+        check(inspection.status != "completed") {
+            "Abgeschlossene Kontrollen können nicht bearbeitet werden."
+        }
+        check(FollowUpStatus.fromValue(item.status).isOutstanding) {
+            "Abgeschlossene oder abgebrochene Nachbearbeitungen können nicht gelöscht werden."
+        }
+        check(markInspectionModified(inspectionId, Instant.now().toString()) == 1) {
+            "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
+        }
+        check(removeFollowUpItem(itemId) == 1) { "Die Nachbearbeitung wurde nicht gelöscht." }
+    }
+
     @Query("SELECT * FROM MediaAttachmentEntity WHERE inspectionId = :id")
     fun media(id: String): Flow<List<MediaAttachmentEntity>>
 
     @Query("SELECT * FROM MediaAttachmentEntity WHERE inspectionId = :id ORDER BY mediaId")
     suspend fun getMedia(id: String): List<MediaAttachmentEntity>
 
+    @Query("SELECT * FROM MediaAttachmentEntity ORDER BY capturedAt, mediaId")
+    suspend fun getAllMedia(): List<MediaAttachmentEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveMedia(value: MediaAttachmentEntity)
+
+    @Query("SELECT * FROM PendingMediaEntity ORDER BY capturedAt")
+    fun pendingMedia(): Flow<List<PendingMediaEntity>>
+
+    @Query("SELECT * FROM PendingMediaEntity WHERE pendingId = :pendingId")
+    fun pendingMedia(pendingId: String): Flow<PendingMediaEntity?>
+
+    @Query("SELECT * FROM PendingMediaEntity ORDER BY capturedAt")
+    suspend fun getPendingMedia(): List<PendingMediaEntity>
+
+    @Query("SELECT * FROM PendingMediaEntity WHERE inspectionId = :inspectionId ORDER BY capturedAt")
+    suspend fun getPendingMediaForInspection(inspectionId: String): List<PendingMediaEntity>
+
+    @Query("SELECT * FROM PendingMediaEntity WHERE pendingId = :pendingId")
+    suspend fun getPendingMedia(pendingId: String): PendingMediaEntity?
+
+    @Query("SELECT * FROM PendingMediaEntity WHERE localPath = :localPath")
+    suspend fun getPendingMediaByPath(localPath: String): PendingMediaEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPendingMedia(value: PendingMediaEntity)
+
+    suspend fun insertPendingMedia(value: PendingMediaEntity) = upsertPendingMedia(value)
+
+    @Query("DELETE FROM PendingMediaEntity WHERE pendingId = :pendingId")
+    suspend fun deletePendingMedia(pendingId: String)
+
+    @Query(
+        """UPDATE PendingMediaEntity SET failureReason = :failureReason, status = :status
+        WHERE pendingId = :pendingId"""
+    )
+    suspend fun updatePendingMediaFailure(pendingId: String, failureReason: String?, status: String): Int
+
+    @Transaction
+    suspend fun promotePendingMedia(pendingId: String, value: MediaAttachmentEntity) {
+        val pending = getPendingMedia(pendingId)
+            ?: error("Die vorgemerkte Aufnahme wurde nicht gefunden.")
+        check(
+            pending.inspectionId == value.inspectionId &&
+                pending.localPath == value.localPath &&
+                pending.questionId == value.questionId &&
+                pending.findingId == value.findingId
+        ) { "Die vorgemerkte Aufnahme stimmt nicht mit dem Speicherziel überein." }
+        validateMediaTarget(pending.inspectionId, pending.questionId, pending.findingId)
+        check(markInspectionModified(value.inspectionId, Instant.now().toString()) == 1) {
+            "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
+        }
+        saveMedia(value)
+        deletePendingMedia(pendingId)
+    }
 
     @Transaction
     suspend fun saveInspectionMedia(value: MediaAttachmentEntity) {
@@ -340,3 +702,127 @@ private fun sectionWarnings(
     media.mapNotNull { it.questionId }.toSet(),
     checklist.schemas
 )
+
+private fun isWellFormedJson(value: String): Boolean {
+    val parser = StrictJsonParser(value)
+    return runCatching { parser.parse() }.isSuccess
+}
+
+private class StrictJsonParser(private val value: String) {
+    private var offset = 0
+
+    fun parse() {
+        whitespace()
+        element()
+        whitespace()
+        check(offset == value.length)
+    }
+
+    private fun element() {
+        whitespace()
+        check(offset < value.length)
+        when (value[offset]) {
+            '{' -> obj()
+            '[' -> array()
+            '"' -> string()
+            't' -> literal("true")
+            'f' -> literal("false")
+            'n' -> literal("null")
+            '-', in '0'..'9' -> number()
+            else -> error("Expected JSON value")
+        }
+    }
+
+    private fun obj() {
+        expect('{')
+        whitespace()
+        if (consume('}')) return
+        while (true) {
+            string()
+            whitespace()
+            expect(':')
+            element()
+            whitespace()
+            if (consume('}')) return
+            expect(',')
+            whitespace()
+        }
+    }
+
+    private fun array() {
+        expect('[')
+        whitespace()
+        if (consume(']')) return
+        while (true) {
+            element()
+            whitespace()
+            if (consume(']')) return
+            expect(',')
+        }
+    }
+
+    private fun string() {
+        expect('"')
+        while (offset < value.length) {
+            val char = value[offset++]
+            if (char == '"') return
+            check(char.code >= 0x20)
+            if (char == '\\') escape()
+        }
+        error("Unterminated JSON string")
+    }
+
+    private fun escape() {
+        check(offset < value.length)
+        val char = value[offset++]
+        if (char == 'u') {
+            repeat(4) {
+                check(offset < value.length && value[offset++] in HEX_DIGITS)
+            }
+        } else {
+            check(char in "\"\\/bfnrt")
+        }
+    }
+
+    private fun number() {
+        consume('-')
+        if (!consume('0')) {
+            check(offset < value.length && value[offset] in '1'..'9')
+            while (offset < value.length && value[offset] in '0'..'9') offset++
+        }
+        if (consume('.')) {
+            check(offset < value.length && value[offset] in '0'..'9')
+            while (offset < value.length && value[offset] in '0'..'9') offset++
+        }
+        if (offset < value.length && value[offset] in "eE") {
+            offset++
+            if (offset < value.length && value[offset] in "+-") offset++
+            check(offset < value.length && value[offset] in '0'..'9')
+            while (offset < value.length && value[offset] in '0'..'9') offset++
+        }
+    }
+
+    private fun literal(expected: String) {
+        check(value.startsWith(expected, offset))
+        offset += expected.length
+    }
+
+    private fun whitespace() {
+        while (offset < value.length && value[offset] in " \t\r\n") offset++
+    }
+
+    private fun expect(expected: Char) {
+        check(offset < value.length && value[offset] == expected)
+        offset++
+    }
+
+    private fun consume(expected: Char): Boolean {
+        if (offset >= value.length || value[offset] != expected) return false
+        offset++
+        return true
+    }
+
+    companion object {
+        private const val HEX_DIGITS = "0123456789abcdefABCDEF"
+    }
+}

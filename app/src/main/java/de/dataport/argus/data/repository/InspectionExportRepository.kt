@@ -57,16 +57,19 @@ class InspectionExportRepository @Inject constructor(
             val responses = dao.responses(inspectionId).first()
             val findings = dao.findings(inspectionId).first()
             val progress = dao.progress(inspectionId).first()
+            val followUps = dao.getFollowUpItems(inspectionId)
             val attachments = dao.media(inspectionId).first().sortedBy { it.mediaId }
             require(attachments.size <= MAX_MEDIA && responses.size <= MAX_ROWS &&
-                findings.size <= MAX_ROWS && progress.size <= MAX_ROWS) { "Export has too many records" }
+                findings.size <= MAX_ROWS && progress.size <= MAX_ROWS &&
+                followUps.size <= MAX_ROWS) { "Export has too many records" }
             require(inspection.inspectionId == inspectionId &&
                 responses.all { it.inspectionId == inspectionId } &&
                 findings.all { it.inspectionId == inspectionId } &&
                 progress.all { it.inspectionId == inspectionId } &&
+                followUps.all { it.inspectionId == inspectionId } &&
                 attachments.all { it.inspectionId == inspectionId }) { "Mismatched inspection data" }
             packageWriter.write(
-                inspection, pkg, responses, findings, progress, attachments, output
+                inspection, pkg, responses, findings, progress, attachments, output, followUps
             )
         }
 

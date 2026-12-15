@@ -9,7 +9,8 @@ data class InspectionResults(
     val responses: List<InspectionResultResponse> = emptyList(),
     val findings: List<InspectionResultFinding> = emptyList(),
     val sectionProgress: List<InspectionResultProgress> = emptyList(),
-    val media: List<InspectionResultMedia> = emptyList()
+    val media: List<InspectionResultMedia> = emptyList(),
+    val followUps: List<InspectionResultFollowUp> = emptyList()
 )
 
 @Serializable
@@ -59,7 +60,8 @@ data class InspectionResultFinding(
     val responsiblePerson: String,
     val dueDate: String,
     val createdAt: String,
-    val createdBy: String
+    val createdBy: String,
+    val updatedAt: String = createdAt
 )
 
 @Serializable
@@ -81,4 +83,21 @@ data class InspectionResultMedia(
     val deviceId: String,
     val checksum: String,
     val storageReference: String = ""
+)
+
+@Serializable
+data class InspectionResultFollowUp(
+    val followUpId: String,
+    val kind: String,
+    val title: String,
+    val description: String,
+    val questionId: String?,
+    val findingId: String?,
+    val status: String,
+    val responsiblePerson: String,
+    val dueDate: String,
+    val evidence: String,
+    val createdAt: String,
+    val updatedAt: String,
+    val createdBy: String
 )

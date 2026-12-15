@@ -8,16 +8,21 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import de.dataport.argus.BuildConfig
+import de.dataport.argus.data.local.AnswerDraftEntity
 import de.dataport.argus.data.local.ArgusDao
 import de.dataport.argus.data.local.CompletionReview
 import de.dataport.argus.data.local.DynamicFindingEntity
+import de.dataport.argus.data.local.FollowUpItemEntity
 import de.dataport.argus.data.local.InspectionEntity
 import de.dataport.argus.data.local.InspectionResponseEntity
+import de.dataport.argus.data.local.PendingMediaEntity
 import de.dataport.argus.data.local.SectionProgressEntity
 import de.dataport.argus.data.repository.ArgusRepository
 import de.dataport.argus.data.repository.InspectionExportRepository
 import de.dataport.argus.data.repository.MediaRepository
 import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.domain.model.FollowUpKind
+import de.dataport.argus.domain.model.FollowUpStatus
 import de.dataport.argus.domain.model.initialResponses
 import java.io.File
 import java.time.Instant
@@ -94,7 +99,11 @@ class ArgusViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val progress = selectedId.flatMapLatest { it?.let(dao::progress) ?: flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val followUps = selectedId.flatMapLatest { it?.let(dao::followUpItems) ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val media = selectedId.flatMapLatest { it?.let(dao::mediaForInspection) ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val pendingMedia = dao.pendingMedia()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val mutableMessage = MutableStateFlow<String?>(null)
     val message = mutableMessage.asStateFlow()
@@ -109,14 +118,47 @@ class ArgusViewModel @Inject constructor(
     private var pendingCompletionId: String? = null
 
     init {
-        selectedId.value?.let { loadSummary(it) }
+        selectedId.value?.let { loadSelection(it) }
+        reconcilePendingMedia()
     }
 
     fun clearMessage() { mutableMessage.value = null }
     fun select(id: String) {
         cancelCompletionReview()
         savedStateHandle["selectedInspectionId"] = id
-        loadSummary(id)
+        loadSelection(id)
+    }
+
+    private fun loadSelection(id: String) {
+        val generation = ++selectionGeneration
+        mutableSummaryDraft.value = null
+        runAction {
+            val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
+            val persistedDrafts = dao.getAnswerDrafts(id)
+            if (selectedId.value != id || selectionGeneration != generation) return@runAction
+
+            mutableSummaryDraft.value = SummaryDraft(
+                id, current.overallAssessment, current.requiredFollowUp,
+                current.overallAssessment, current.requiredFollowUp
+            )
+            mutableAnswerDrafts.value = mutableAnswerDrafts.value.restoreAnswerDrafts(persistedDrafts)
+
+            if (current.status != "completed") {
+                for (persisted in persistedDrafts) {
+                    if (selectedId.value != id || selectionGeneration != generation) break
+                    val key = AnswerKey(
+                        persisted.inspectionId, persisted.questionId, persisted.fieldId
+                    )
+                    val activeDraft = mutableAnswerDrafts.value[key]
+                    if (activeDraft?.revision != persisted.revision ||
+                        activeDraft.status != AnswerSaveStatus.RECOVERED
+                    ) {
+                        continue
+                    }
+                    commitRecoveredAnswerDraft(persisted)
+                }
+            }
+        }
     }
 
     private fun loadSummary(id: String) {
@@ -209,37 +251,121 @@ class ArgusViewModel @Inject constructor(
         onStarted()
     }
 
+    fun saveInspectionMetadata(
+        inspectionId: String,
+        data: InspectionStartData,
+        expectedLastModifiedAt: String,
+        onSaved: () -> Unit
+    ) {
+        val id = selectedId.value
+        val generation = selectionGeneration
+        runAction {
+            check(inspectionId == id && selectedId.value == inspectionId &&
+                selectionGeneration == generation) {
+                "Die ausgewählte Kontrolle wurde geändert. Bitte die Kontrolldaten erneut öffnen."
+            }
+            val current = dao.getInspection(inspectionId)
+                ?: error("Die Kontrolle wurde nicht gefunden.")
+            check(current.status != "completed") {
+                "Die Kontrolldaten einer abgeschlossenen Kontrolle können nicht bearbeitet werden."
+            }
+            dao.updateInspectionMetadata(
+                inspectionId,
+                data.fileNumber,
+                data.reason,
+                data.person,
+                data.organisation,
+                data.operatingState,
+                data.operatorRepresentative,
+                data.responsiblePerson,
+                expectedLastModifiedAt,
+                Instant.now().toString()
+            )
+            check(selectedId.value == inspectionId && selectionGeneration == generation) {
+                "Die Kontrolle wurde inzwischen gewechselt."
+            }
+            mutableMessage.value = "Kontrolldaten wurden gespeichert."
+            onSaved()
+        }
+    }
+
     fun saveResponse(sectionId: String, questionId: String, fieldId: String, value: String) =
         saveResponseValue(sectionId, questionId, fieldId, Json.encodeToString(value))
 
     fun saveResponseValue(sectionId: String, questionId: String, fieldId: String, valueJson: String) {
         val id = selectedId.value ?: return
+        try {
+            Json.parseToJsonElement(valueJson)
+        } catch (_: IllegalArgumentException) {
+            mutableMessage.value = "Die Antwort enthält ungültige Daten."
+            return
+        }
         val key = AnswerKey(id, questionId, fieldId)
         mutableAnswerDrafts.value = mutableAnswerDrafts.value.beginAnswerSave(key, valueJson)
         val revision = mutableAnswerDrafts.value.getValue(key).revision
         runAction {
+            var appliedRevision = revision
             try {
-                try {
-                    Json.parseToJsonElement(valueJson)
-                } catch (_: IllegalArgumentException) {
-                    error("Die Antwort enthält ungültige Daten.")
-                }
+                val activeDraft = mutableAnswerDrafts.value[key]
+                    ?: error("Die geänderte Antwort wurde nicht gefunden.")
+                appliedRevision = maxOf(revision, activeDraft.revision)
+                val effectiveValue = activeDraft.valueJson
                 val now = Instant.now().toString()
-                dao.saveAnswer(InspectionResponseEntity(
+                val journalEntry = AnswerDraftEntity(
+                    id, questionId, fieldId, sectionId, effectiveValue, appliedRevision, now
+                )
+                val response = InspectionResponseEntity(
                     UUID.randomUUID().toString(), id, sectionId, "", questionId, fieldId,
-                    valueJson, now, now
-                ))
-                mutableAnswerDrafts.value = mutableAnswerDrafts.value.finishAnswerSave(key, revision, true)
+                    effectiveValue, now, now
+                )
+                dao.saveAnswerDraft(journalEntry)
+                dao.commitAnswerDraft(journalEntry, response)
+                mutableAnswerDrafts.value =
+                    mutableAnswerDrafts.value.finishAnswerSave(key, appliedRevision, true)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutableAnswerDrafts.value = mutableAnswerDrafts.value.finishAnswerSave(key, revision, false)
+                mutableAnswerDrafts.value =
+                    mutableAnswerDrafts.value.finishAnswerSave(key, appliedRevision, false)
                 throw e
             }
         }
     }
 
+    private suspend fun commitRecoveredAnswerDraft(journalEntry: AnswerDraftEntity) {
+        val key = AnswerKey(
+            journalEntry.inspectionId, journalEntry.questionId, journalEntry.fieldId
+        )
+        try {
+            val now = Instant.now().toString()
+            dao.commitAnswerDraft(
+                journalEntry,
+                InspectionResponseEntity(
+                    UUID.randomUUID().toString(),
+                    journalEntry.inspectionId,
+                    journalEntry.sectionId,
+                    "",
+                    journalEntry.questionId,
+                    journalEntry.fieldId,
+                    journalEntry.valueJson,
+                    now,
+                    now
+                )
+            )
+            mutableAnswerDrafts.value =
+                mutableAnswerDrafts.value.finishAnswerSave(key, journalEntry.revision, true)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            mutableAnswerDrafts.value =
+                mutableAnswerDrafts.value.finishAnswerSave(key, journalEntry.revision, false)
+            mutableMessage.value =
+                "Wiederhergestellte Antwort konnte nicht gespeichert werden: ${e.message}"
+        }
+    }
+
     fun saveFinding(
+        sectionId: String,
         category: String,
         location: String,
         text: String,
@@ -249,16 +375,120 @@ class ArgusViewModel @Inject constructor(
         actionRequired: String = "",
         responsiblePerson: String = "",
         dueDate: String = "",
-        findingId: String = UUID.randomUUID().toString()
+        findingId: String? = null
     ) {
         val id = selectedId.value ?: return
         runAction {
+            check(selectedId.value == id) { "Die ausgewählte Kontrolle hat sich geändert." }
             val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
-            dao.saveInspectionFinding(DynamicFindingEntity(
-                findingId, id, null, category, Json.encodeToString(location), text,
-                operatorStatement, evidence, assessment, Json.encodeToString(actionRequired), responsiblePerson,
-                dueDate, Instant.now().toString(), current.createdBy
-            ))
+            val existing = findingId?.let {
+                dao.getFinding(it) ?: error("Die Feststellung wurde nicht gefunden.")
+            }
+            if (existing != null) {
+                check(existing.inspectionId == id) {
+                    "Die Feststellung gehört nicht zur ausgewählten Kontrolle."
+                }
+            }
+            val now = Instant.now().toString()
+            val finding = existing?.copy(
+                sectionId = sectionId,
+                category = category,
+                locationJson = Json.encodeToString(location),
+                findingText = text,
+                operatorStatement = operatorStatement,
+                evidence = evidence,
+                assessment = assessment,
+                actionRequiredJson = Json.encodeToString(actionRequired),
+                responsiblePerson = responsiblePerson,
+                dueDate = dueDate,
+                updatedAt = now
+            ) ?: DynamicFindingEntity(
+                UUID.randomUUID().toString(), id, sectionId, category,
+                Json.encodeToString(location), text, operatorStatement, evidence, assessment,
+                Json.encodeToString(actionRequired), responsiblePerson, dueDate, now,
+                current.createdBy, now
+            )
+            dao.saveInspectionFinding(finding)
+        }
+    }
+
+    fun deleteFinding(findingId: String) {
+        val inspectionId = selectedId.value ?: return
+        runAction {
+            check(selectedId.value == inspectionId) { "Die ausgewählte Kontrolle hat sich geändert." }
+            dao.deleteInspectionFinding(inspectionId, findingId)
+        }
+    }
+
+    fun addFollowUp(
+        kind: FollowUpKind,
+        title: String,
+        description: String,
+        questionId: String?,
+        findingId: String?,
+        responsiblePerson: String,
+        dueDate: String
+    ) {
+        val inspectionId = selectedId.value ?: return
+        runAction {
+            check(selectedId.value == inspectionId) { "Die ausgewählte Kontrolle hat sich geändert." }
+            val current = dao.getInspection(inspectionId)
+                ?: error("Die Kontrolle wurde nicht gefunden.")
+            val now = Instant.now().toString()
+            dao.saveFollowUpItem(
+                FollowUpItemEntity(
+                    UUID.randomUUID().toString(),
+                    inspectionId,
+                    kind.value,
+                    title,
+                    description,
+                    questionId,
+                    findingId,
+                    FollowUpStatus.OPEN.value,
+                    responsiblePerson,
+                    dueDate,
+                    "",
+                    now,
+                    now,
+                    current.createdBy
+                )
+            )
+        }
+    }
+
+    fun updateFollowUp(
+        item: FollowUpItemEntity,
+        title: String,
+        description: String,
+        status: FollowUpStatus,
+        responsiblePerson: String,
+        dueDate: String,
+        evidence: String
+    ) {
+        val inspectionId = selectedId.value ?: return
+        runAction {
+            check(selectedId.value == inspectionId && item.inspectionId == inspectionId) {
+                "Die Nachbearbeitung gehört nicht zur ausgewählten Kontrolle."
+            }
+            dao.saveFollowUpItem(
+                item.copy(
+                    title = title,
+                    description = description,
+                    status = status.value,
+                    responsiblePerson = responsiblePerson,
+                    dueDate = dueDate,
+                    evidence = evidence,
+                    updatedAt = Instant.now().toString()
+                )
+            )
+        }
+    }
+
+    fun deleteFollowUp(id: String) {
+        val inspectionId = selectedId.value ?: return
+        runAction {
+            check(selectedId.value == inspectionId) { "Die ausgewählte Kontrolle hat sich geändert." }
+            dao.deleteFollowUpItem(inspectionId, id)
         }
     }
 
@@ -276,9 +506,32 @@ class ArgusViewModel @Inject constructor(
         }
     }
 
-    fun createCaptureFile(target: MediaTarget, extension: String): Pair<File, Uri> {
-        checkMediaRegistrationAllowed(target)
-        return mediaRepository.createCaptureFile(target.inspectionId, extension)
+    fun reserveCaptureFile(
+        target: MediaTarget,
+        extension: String,
+        onReserved: (Pair<File, Uri>) -> Unit,
+        onFailed: () -> Unit = {}
+    ) = runAction {
+        try {
+            checkMediaRegistrationAllowed(target)
+            val current = dao.validateMediaTarget(target.inspectionId, target.questionId, target.findingId)
+            onReserved(
+                mediaRepository.reserveCapture(
+                    current.inspectionId,
+                    extension,
+                    target.questionId,
+                    target.findingId,
+                    current.createdBy,
+                    current.deviceId
+                )
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            onFailed()
+            throw e
+        } catch (e: Exception) {
+            onFailed()
+            throw e
+        }
     }
 
     private fun checkMediaRegistrationAllowed(target: MediaTarget) {
@@ -311,6 +564,36 @@ class ArgusViewModel @Inject constructor(
                 error("${e.message}\nDie nicht zugeordnete Aufnahme bleibt im App-Speicher.")
             }
         }
+    }
+
+    fun retryPendingMedia(pending: PendingMediaEntity, target: MediaTarget) = runAction {
+        check(target.inspectionId == pending.inspectionId) {
+            "Die Aufnahme kann nur innerhalb ihrer ursprünglichen Kontrolle zugeordnet werden."
+        }
+        checkMediaRegistrationAllowed(target)
+        val current = dao.validateMediaTarget(
+            target.inspectionId, target.questionId, target.findingId
+        )
+        mediaRepository.registerPendingCapturedFile(
+            pending.pendingId,
+            current.inspectionId,
+            File(pending.localPath),
+            pending.extension,
+            target.questionId,
+            target.findingId,
+            current.createdBy,
+            current.deviceId
+        )
+        mutableMessage.value = "Aufnahme zugeordnet."
+    }
+
+    fun discardPendingMedia(pendingId: String) = runAction {
+        mediaRepository.discardPending(pendingId)
+        mutableMessage.value = "Nicht zugeordnete Aufnahme verworfen."
+    }
+
+    fun reconcilePendingMedia() = runAction {
+        mediaRepository.reconcilePendingMedia()
     }
 
     fun cancelCompletionReview() { pendingCompletionId = null }

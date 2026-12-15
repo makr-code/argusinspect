@@ -81,6 +81,20 @@ data class InspectionResponseEntity(
     val updatedAt: String
 )
 
+@Entity(
+    primaryKeys = ["inspectionId", "questionId", "fieldId"],
+    indices = [Index(value = ["inspectionId"])]
+)
+data class AnswerDraftEntity(
+    val inspectionId: String,
+    val questionId: String,
+    val fieldId: String,
+    val sectionId: String,
+    val valueJson: String,
+    val revision: Long,
+    val updatedAt: String
+)
+
 @Entity
 data class DynamicFindingEntity(
     @PrimaryKey val findingId: String,
@@ -96,7 +110,8 @@ data class DynamicFindingEntity(
     val responsiblePerson: String,
     val dueDate: String,
     val createdAt: String,
-    val createdBy: String
+    val createdBy: String,
+    @ColumnInfo(defaultValue = "''") val updatedAt: String = createdAt
 )
 
 @Entity
@@ -114,6 +129,46 @@ data class MediaAttachmentEntity(
     val deviceId: String,
     val checksum: String?,
     val syncStatus: String
+)
+
+@Entity(
+    indices = [
+        Index(value = ["localPath"], unique = true),
+        Index(value = ["inspectionId"])
+    ]
+)
+data class PendingMediaEntity(
+    @PrimaryKey val pendingId: String,
+    val inspectionId: String,
+    val localPath: String,
+    val fileName: String,
+    val mediaType: String,
+    val extension: String,
+    val questionId: String?,
+    val findingId: String?,
+    val capturedAt: String,
+    val capturedBy: String,
+    val deviceId: String,
+    val failureReason: String?,
+    val status: String
+)
+
+@Entity(indices = [Index(value = ["inspectionId"])])
+data class FollowUpItemEntity(
+    @PrimaryKey val followUpId: String,
+    val inspectionId: String,
+    val kind: String,
+    val title: String,
+    val description: String,
+    val questionId: String?,
+    val findingId: String?,
+    val status: String,
+    val responsiblePerson: String,
+    val dueDate: String,
+    val evidence: String,
+    val createdAt: String,
+    val updatedAt: String,
+    val createdBy: String
 )
 
 @Entity(primaryKeys = ["inspectionId", "sectionId"])

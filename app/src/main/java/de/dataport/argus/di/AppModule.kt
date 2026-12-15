@@ -17,7 +17,14 @@ object AppModule {
     @Singleton
     fun database(@ApplicationContext context: Context): ArgusDatabase =
         Room.databaseBuilder(context, ArgusDatabase::class.java, "argus.db")
-            .addMigrations(ArgusDatabase.MIGRATION_1_2, ArgusDatabase.MIGRATION_2_3)
+            .addMigrations(
+                ArgusDatabase.MIGRATION_1_2,
+                ArgusDatabase.MIGRATION_2_3,
+                ArgusDatabase.MIGRATION_3_4,
+                ArgusDatabase.MIGRATION_4_5,
+                ArgusDatabase.MIGRATION_5_6,
+                ArgusDatabase.MIGRATION_6_7
+            )
             .build()
 
     @Provides

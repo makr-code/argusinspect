@@ -1,5 +1,6 @@
 package de.dataport.argus.ui
 
+import de.dataport.argus.data.local.AnswerDraftEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,6 +39,38 @@ class AnswerDraftsTest {
     }
 
     @Test
+    fun `persisted journal restores values as recovered without replacing newer in memory edits`() {
+        val persisted = AnswerDraftEntity(
+            "inspection", "question", "answer", "section", "\"recovered\"", 4, "then"
+        )
+        var drafts = emptyMap<AnswerKey, AnswerDraft>().restoreAnswerDrafts(listOf(persisted))
+
+        assertEquals("\"recovered\"", drafts.getValue(key).valueJson)
+        assertEquals(4, drafts.getValue(key).revision)
+        assertEquals(AnswerSaveStatus.RECOVERED, drafts.getValue(key).status)
+
+        drafts = drafts.beginAnswerSave(key, "\"newer\"")
+        drafts = drafts.restoreAnswerDrafts(listOf(persisted))
+
+        assertEquals("\"newer\"", drafts.getValue(key).valueJson)
+        assertEquals(5, drafts.getValue(key).revision)
+        assertEquals(AnswerSaveStatus.SAVING, drafts.getValue(key).status)
+    }
+
+    @Test
+    fun `committed journal entries are discarded only when the revision matches`() {
+        val old = AnswerDraftEntity(
+            "inspection", "question", "answer", "section", "\"old\"", 1, "then"
+        )
+        val latest = old.copy(valueJson = "\"latest\"", revision = 2, updatedAt = "now")
+        val other = old.copy(fieldId = "other", revision = 7)
+
+        val remaining = listOf(old, latest, other).discardCommittedAnswerDraft(key, 2)
+
+        assertEquals(listOf(old, other), remaining)
+    }
+
+    @Test
     fun `drafts are isolated by inspection question and field`() {
         val otherInspection = key.copy(inspectionId = "other")
         val otherQuestion = key.copy(questionId = "other")
@@ -61,8 +94,26 @@ class AnswerDraftsTest {
         assertFalse(drafts.hasUnsavedAnswers("other"))
         drafts = drafts.finishAnswerSave(key, drafts.getValue(key).revision, false)
         assertTrue(drafts.hasUnsavedAnswers("inspection"))
+        drafts = drafts + (key to drafts.getValue(key).copy(status = AnswerSaveStatus.RECOVERED))
+        assertTrue(drafts.hasUnsavedAnswers("inspection"))
         drafts = drafts.beginAnswerSave(key, "\"text\"")
         drafts = drafts.finishAnswerSave(key, drafts.getValue(key).revision, true)
         assertFalse(drafts.hasUnsavedAnswers("inspection"))
+    }
+
+    @Test
+    fun `recovery raises a newer local edit above the persisted revision`() {
+        val local = emptyMap<AnswerKey, AnswerDraft>()
+            .beginAnswerSave(key, "\"local\"")
+        val persisted = AnswerDraftEntity(
+            key.inspectionId, key.questionId, key.fieldId, "section",
+            "\"persisted\"", 50, "now"
+        )
+
+        val restored = local.restoreAnswerDrafts(listOf(persisted))
+
+        assertEquals("\"local\"", restored.getValue(key).valueJson)
+        assertEquals(51, restored.getValue(key).revision)
+        assertEquals(AnswerSaveStatus.SAVING, restored.getValue(key).status)
     }
 }

@@ -2,10 +2,12 @@ package de.dataport.argus.data.parser
 
 import de.dataport.argus.domain.model.CompletedInspection
 import de.dataport.argus.domain.model.InspectionResultFinding
+import de.dataport.argus.domain.model.InspectionResultFollowUp
 import de.dataport.argus.domain.model.InspectionResultMedia
 import de.dataport.argus.domain.model.InspectionResultProgress
 import de.dataport.argus.domain.model.InspectionResultResponse
 import de.dataport.argus.domain.model.InspectionResults
+import de.dataport.argus.domain.model.validateFollowUp
 import javax.inject.Inject
 import org.snakeyaml.engine.v2.api.Load
 import org.snakeyaml.engine.v2.api.LoadSettings
@@ -19,7 +21,10 @@ class InspectionResultParser @Inject constructor() {
             .build()
         val root = Load(settings).loadFromString(content) as? Map<*, *>
             ?: throw PackageImportException("inspection_results muss ein YAML-Objekt enthalten.")
-        root.allowed("schema_version", "inspection", "responses", "findings", "section_progress", "media")
+        root.allowed(
+            "schema_version", "inspection", "responses", "findings", "section_progress",
+            "media", "follow_ups"
+        )
         val version = root.requiredString("schema_version")
         if (version != "1.0") {
             throw PackageImportException("Die Inspection-Results-Schema-Version wird nicht unterstützt.")
@@ -66,8 +71,9 @@ class InspectionResultParser @Inject constructor() {
                 it.allowed(
                     "finding_id", "section_id", "category", "location_json", "finding_text",
                     "operator_statement", "evidence", "assessment", "action_required_json",
-                    "responsible_person", "due_date", "created_at", "created_by"
+                    "responsible_person", "due_date", "created_at", "created_by", "updated_at"
                 )
+                val createdAt = it.requiredString("created_at")
                 InspectionResultFinding(
                     findingId = it.requiredString("finding_id"),
                     sectionId = it.optionalNullableString("section_id"),
@@ -80,8 +86,9 @@ class InspectionResultParser @Inject constructor() {
                     actionRequiredJson = it.optionalString("action_required_json"),
                     responsiblePerson = it.optionalString("responsible_person"),
                     dueDate = it.optionalString("due_date"),
-                    createdAt = it.requiredString("created_at"),
-                    createdBy = it.requiredText("created_by")
+                    createdAt = createdAt,
+                    createdBy = it.requiredText("created_by"),
+                    updatedAt = it.optionalString("updated_at").ifBlank { createdAt }
                 )
             },
             sectionProgress = root.objects("section_progress").map {
@@ -110,8 +117,55 @@ class InspectionResultParser @Inject constructor() {
                     checksum = it.requiredString("checksum"),
                     storageReference = it.optionalString("storage_reference")
                 )
+            },
+            followUps = root.objects("follow_ups").map {
+                it.allowed(
+                    "follow_up_id", "kind", "title", "description", "question_id",
+                    "finding_id", "status", "responsible_person", "due_date", "evidence",
+                    "created_at", "updated_at", "created_by"
+                )
+                val followUp = InspectionResultFollowUp(
+                    followUpId = it.requiredString("follow_up_id"),
+                    kind = it.requiredString("kind"),
+                    title = it.requiredText("title"),
+                    description = it.optionalString("description"),
+                    questionId = it.optionalNullableString("question_id"),
+                    findingId = it.optionalNullableString("finding_id"),
+                    status = it.requiredString("status"),
+                    responsiblePerson = it.optionalString("responsible_person"),
+                    dueDate = it.optionalString("due_date"),
+                    evidence = it.optionalString("evidence"),
+                    createdAt = it.requiredString("created_at"),
+                    updatedAt = it.requiredString("updated_at"),
+                    createdBy = it.requiredText("created_by")
+                )
+                try {
+                    validateFollowUp(
+                        followUp.kind, followUp.title, followUp.description, followUp.questionId,
+                        followUp.findingId, followUp.status, followUp.dueDate, followUp.evidence
+                    )
+                } catch (error: IllegalArgumentException) {
+                    throw PackageImportException(
+                        "inspection_results enthält eine ungültige Nachbearbeitung '${followUp.followUpId}': " +
+                            error.message
+                    )
+                }
+                followUp
             }
-        )
+        ).also { validateFollowUpReferences(it) }
+    }
+
+    private fun validateFollowUpReferences(results: InspectionResults) {
+        val followUpIds = results.followUps.map { it.followUpId }
+        if (followUpIds.toSet().size != followUpIds.size) {
+            throw PackageImportException("inspection_results enthält doppelte Nachbearbeitungs-IDs.")
+        }
+        val findingIds = results.findings.map { it.findingId }.toSet()
+        if (results.followUps.any { it.findingId != null && it.findingId !in findingIds }) {
+            throw PackageImportException(
+                "inspection_results referenziert eine unbekannte Feststellung in einer Nachbearbeitung."
+            )
+        }
     }
 
     private fun Map<*, *>.allowed(vararg names: String) {

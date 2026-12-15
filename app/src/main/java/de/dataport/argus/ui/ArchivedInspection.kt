@@ -26,8 +26,11 @@ import androidx.compose.ui.unit.dp
 import de.dataport.argus.data.local.InspectionResponseEntity
 import de.dataport.argus.data.local.SectionProgressEntity
 import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.domain.model.FollowUpKind
+import de.dataport.argus.domain.model.FollowUpStatus
 import de.dataport.argus.domain.model.PackageMedia
 import de.dataport.argus.domain.model.QuestionLayout
+import de.dataport.argus.domain.model.followUpTitle
 import de.dataport.argus.domain.model.presentationPlan
 import androidx.navigation.NavController
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
@@ -226,6 +229,11 @@ internal fun ArchivedInspectionScreen(
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Column(Modifier.padding(12.dp)) {
                         Text("${finding.category}: ${finding.findingText}", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Abschnitt: " +
+                                (pkg.sections.firstOrNull { it.id == finding.sectionId }?.title
+                                    ?: "Nicht zugeordnet")
+                        )
                         Text("Ort: ${archiveValue(finding.locationJson)}")
                         if (finding.operatorStatement.isNotBlank()) Text("Betreiberangabe: ${finding.operatorStatement}")
                         if (finding.evidence.isNotBlank()) Text("Nachweis: ${finding.evidence}")
@@ -233,10 +241,50 @@ internal fun ArchivedInspectionScreen(
                         Text("Handlungs- oder Prüfbedarf: ${archiveValue(finding.actionRequiredJson)}")
                         if (finding.responsiblePerson.isNotBlank()) Text("Verantwortliche Person: ${finding.responsiblePerson}")
                         if (finding.dueDate.isNotBlank()) Text("Frist: ${finding.dueDate}")
+                        if (finding.updatedAt != finding.createdAt) {
+                            Text("Aktualisiert: ${finding.updatedAt}")
+                        }
                         results?.media.orEmpty().filter { it.findingId == finding.findingId }.forEach { attachment ->
                             val packaged = pkg.packagedMedia.firstOrNull { it.archivePath == attachment.archivePath }
                             if (packaged != null) MediaLink(packaged, "Anlage: ${attachment.fileName}")
                             else Text("Anlage nicht verfügbar: ${attachment.fileName}")
+                        }
+                    }
+                }
+            }
+            if (results != null) {
+                Text(
+                    "Nachbearbeitungen: ${results.followUps.size}",
+                    modifier = Modifier.padding(top = 20.dp),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                results.followUps.forEach { followUp ->
+                    Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                "${FollowUpKind.fromValue(followUp.kind).label} · " +
+                                    FollowUpStatus.fromValue(followUp.status).label,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Text(
+                                followUpTitle(followUp.title, followUp.description),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            if (followUp.description.isNotBlank() &&
+                                followUp.description.trim() != followUp.title.trim()
+                            ) {
+                                Text(followUp.description)
+                            }
+                            if (followUp.questionId != null) Text("Prüfpunkt: ${followUp.questionId}")
+                            if (followUp.findingId != null) Text("Feststellung: ${followUp.findingId}")
+                            if (followUp.questionId == null && followUp.findingId == null) {
+                                Text("Quelle: Kontrolle allgemein")
+                            }
+                            if (followUp.responsiblePerson.isNotBlank()) {
+                                Text("Verantwortliche Person: ${followUp.responsiblePerson}")
+                            }
+                            if (followUp.dueDate.isNotBlank()) Text("Frist: ${followUp.dueDate}")
+                            if (followUp.evidence.isNotBlank()) Text("Nachweis: ${followUp.evidence}")
                         }
                     }
                 }

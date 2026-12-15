@@ -4,6 +4,7 @@ import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import de.dataport.argus.data.local.ChecklistPackageEntity
 import de.dataport.argus.data.local.DynamicFindingEntity
+import de.dataport.argus.data.local.FollowUpItemEntity
 import de.dataport.argus.data.local.InspectionEntity
 import de.dataport.argus.data.local.InspectionResponseEntity
 import de.dataport.argus.data.local.MediaAttachmentEntity
@@ -48,7 +49,8 @@ class InspectionPackageWriter private constructor(
         findings: List<DynamicFindingEntity>,
         progress: List<SectionProgressEntity>,
         attachments: List<MediaAttachmentEntity>,
-        output: OutputStream
+        output: OutputStream,
+        followUps: List<FollowUpItemEntity> = emptyList()
     ) {
         require(inspection.status == "completed") { "Inspection is not completed" }
         val sourceArchive = File(sourcePackage.archivePath)
@@ -112,7 +114,7 @@ class InspectionPackageWriter private constructor(
         generated["manifest.yaml"] = exportManifest(manifest, inspection, checklist)
         generated[packageDataPath] = packageDataSql(inspection, checklist, responses)
         generated[resultsPath] = inspectionResultsYaml(
-            inspection, responses, findings, progress, media, checksums
+            inspection, responses, findings, progress, media, checksums, followUps
         )
         generated.forEach { (path, bytes) ->
             require(bytes.size <= 2 * 1024 * 1024) {
@@ -434,7 +436,8 @@ private fun inspectionResultsYaml(
     findings: List<DynamicFindingEntity>,
     progress: List<SectionProgressEntity>,
     media: List<ExportMedia>,
-    checksums: Map<ExportMedia, String>
+    checksums: Map<ExportMedia, String>,
+    followUps: List<FollowUpItemEntity>
 ): ByteArray = yamlBytes(
     linkedMapOf(
         "schema_version" to "1.0",
@@ -483,7 +486,8 @@ private fun inspectionResultsYaml(
                 "responsible_person" to it.responsiblePerson,
                 "due_date" to it.dueDate,
                 "created_at" to it.createdAt,
-                "created_by" to it.createdBy
+                "created_by" to it.createdBy,
+                "updated_at" to it.updatedAt
             )
         },
         "section_progress" to progress.sortedBy { it.sectionId }.map {
@@ -502,6 +506,23 @@ private fun inspectionResultsYaml(
                 "device_id" to item.entity.deviceId,
                 "checksum" to checksums.getValue(item),
                 "storage_reference" to item.entity.storageReference
+            )
+        },
+        "follow_ups" to followUps.sortedWith(compareBy({ it.createdAt }, { it.followUpId })).map {
+            linkedMapOf(
+                "follow_up_id" to it.followUpId,
+                "kind" to it.kind,
+                "title" to it.title,
+                "description" to it.description,
+                "question_id" to it.questionId,
+                "finding_id" to it.findingId,
+                "status" to it.status,
+                "responsible_person" to it.responsiblePerson,
+                "due_date" to it.dueDate,
+                "evidence" to it.evidence,
+                "created_at" to it.createdAt,
+                "updated_at" to it.updatedAt,
+                "created_by" to it.createdBy
             )
         }
     )

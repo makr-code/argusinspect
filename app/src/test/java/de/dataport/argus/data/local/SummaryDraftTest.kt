@@ -46,7 +46,44 @@ class SummaryDraftTest {
         assertEquals("in_progress", dao.current.status)
     }
 
+    @Test
+    fun completionReviewIncludesOutstandingFollowUpsAsWarnings() = runBlocking {
+        val dao = FakeDao()
+        dao.followUps += FollowUpItemEntity(
+            "open", "one", "action", "Nachbesserung", "", null, null,
+            "open", "", "", "", "created", "updated", "person"
+        )
+        dao.followUps += FollowUpItemEntity(
+            "done", "one", "document", "Nachweis", "", null, null,
+            "completed", "", "", "evidence", "created", "updated", "person"
+        )
+
+        val review = dao.reviewCompletion("one", "", "")
+
+        assertEquals(dao.followUps, review.followUps)
+        assertEquals(
+            listOf("Nachbearbeitung (Maßnahme): Nachbesserung ist offen."),
+            review.warnings
+        )
+    }
+
+    @Test
+    fun completionReviewRejectsUnresolvedCapturedMedia() = runBlocking {
+        val dao = FakeDao()
+        dao.pendingMedia += PendingMediaEntity(
+            "pending", "one", "media/one/capture.jpg", "capture.jpg", "image/jpeg", "jpg",
+            "question", null, "now", "person", "device", null, "pending"
+        )
+
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { dao.reviewCompletion("one", "", "") }
+        }
+        Unit
+    }
+
     private class FakeDao : ArgusDao by unsupportedDao() {
+        val followUps = mutableListOf<FollowUpItemEntity>()
+        val pendingMedia = mutableListOf<PendingMediaEntity>()
         var current = InspectionEntity(
             "one", "pkg", "1", "checklist", "1", "facility", "draft", "start",
             null, "person", "device", "1", "draft", "start"
@@ -84,9 +121,13 @@ class SummaryDraftTest {
         )
 
         override suspend fun getResponses(id: String) = emptyList<InspectionResponseEntity>()
+        override suspend fun getAnswerDrafts(id: String) = emptyList<AnswerDraftEntity>()
         override suspend fun getMedia(id: String) = emptyList<MediaAttachmentEntity>()
         override suspend fun getFindings(id: String) = emptyList<DynamicFindingEntity>()
         override suspend fun getProgress(id: String) = emptyList<SectionProgressEntity>()
+        override suspend fun getFollowUpItems(id: String) = followUps.toList()
+        override suspend fun getPendingMediaForInspection(inspectionId: String) =
+            pendingMedia.filter { it.inspectionId == inspectionId }
 
         override suspend fun reviewCompletion(id: String, assessment: String, followUp: String) =
             super<ArgusDao>.reviewCompletion(id, assessment, followUp)

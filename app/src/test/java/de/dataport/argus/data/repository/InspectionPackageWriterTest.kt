@@ -2,6 +2,7 @@ package de.dataport.argus.data.repository
 
 import de.dataport.argus.data.local.ChecklistPackageEntity
 import de.dataport.argus.data.local.DynamicFindingEntity
+import de.dataport.argus.data.local.FollowUpItemEntity
 import de.dataport.argus.data.local.InspectionEntity
 import de.dataport.argus.data.local.InspectionResponseEntity
 import de.dataport.argus.data.local.SectionProgressEntity
@@ -47,8 +48,14 @@ class InspectionPackageWriterTest {
         val inspection = InspectionEntity(
             "inspection-1", source.packageId, source.packageVersion, source.checklistId,
             source.checklistVersion, source.facilityId, "completed", "2026-01-01T10:00:00Z",
-            "2026-01-01T11:00:00Z", "", "device", "1.0", "pending",
-            "2026-01-01T11:00:00Z"
+            "2026-01-01T11:00:00Z", "Max Mustermann", "device", "1.0", "pending",
+            "2026-01-01T11:00:00Z",
+            fileNumber = "AZ-42",
+            reason = "Planmäßige Kontrolle",
+            organisation = "Amt",
+            operatingState = "In Betrieb",
+            operatorRepresentative = "Erika Musterfrau",
+            responsiblePerson = "Alex Beispiel"
         )
         fun response(questionId: String, field: String, value: String) = InspectionResponseEntity(
             "$questionId-$field", inspection.inspectionId, "organisation", "", questionId,
@@ -63,12 +70,18 @@ class InspectionPackageWriterTest {
         val output = ByteArrayOutputStream()
         val finding = DynamicFindingEntity(
             "finding-1", inspection.inspectionId, "organisation", "Sonstiges", "\"\"",
-            "Beobachtung", "", "", "", "\"\"", "", "", "2026-01-01T10:30:00Z", ""
+            "Beobachtung", "", "", "", "\"\"", "", "", "2026-01-01T10:30:00Z", "",
+            "2026-01-01T10:35:00Z"
+        )
+        val followUp = FollowUpItemEntity(
+            "follow-up-1", inspection.inspectionId, "action", "", "Behebung nachreichen",
+            null, finding.findingId, "submitted", "Max Mustermann", "2026-02-01", "",
+            "2026-01-01T10:40:00Z", "2026-01-01T10:45:00Z", ""
         )
         InspectionPackageWriter(temporaryFolder.root, temporaryFolder.root, parser).write(
             inspection, pkg, responses, listOf(finding),
             listOf(SectionProgressEntity(inspection.inspectionId, "organisation", "in_bearbeitung")),
-            emptyList(), output
+            emptyList(), output, listOf(followUp)
         )
 
         val imported = parser.readZip(ByteArrayInputStream(output.toByteArray()))
@@ -79,10 +92,23 @@ class InspectionPackageWriterTest {
         val expected = responses.associate { (it.questionId to it.fieldId) to it.valueJson }
         assertEquals(expected, imported.packageAnswers.associate { (it.questionId to it.fieldId) to it.valueJson })
         val results = requireNotNull(imported.inspectionResults)
-        assertEquals("", results.inspection.createdBy)
+        assertEquals("Max Mustermann", results.inspection.createdBy)
+        assertEquals("AZ-42", results.inspection.fileNumber)
+        assertEquals("Planmäßige Kontrolle", results.inspection.reason)
+        assertEquals("Amt", results.inspection.organisation)
+        assertEquals("In Betrieb", results.inspection.operatingState)
+        assertEquals("Erika Musterfrau", results.inspection.operatorRepresentative)
+        assertEquals("Alex Beispiel", results.inspection.responsiblePerson)
         assertEquals("", results.findings.single().createdBy)
         assertEquals(expected, results.responses.associate { (it.questionId to it.fieldId) to it.valueJson })
+        assertEquals(finding.updatedAt, results.findings.single().updatedAt)
         assertEquals("in_bearbeitung", results.sectionProgress.single().status)
+        val importedFollowUp = results.followUps.single()
+        assertEquals(followUp.followUpId, importedFollowUp.followUpId)
+        assertEquals(followUp.findingId, importedFollowUp.findingId)
+        assertEquals(followUp.description, importedFollowUp.description)
+        assertEquals(followUp.responsiblePerson, importedFollowUp.responsiblePerson)
+        assertEquals(followUp.createdBy, importedFollowUp.createdBy)
         assertEquals(
             listOf("media/demo_overview.png"),
             imported.packagedMedia.map { it.archivePath }

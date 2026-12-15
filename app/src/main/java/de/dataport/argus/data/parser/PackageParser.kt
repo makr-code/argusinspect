@@ -772,12 +772,19 @@ class PackageParser @Inject constructor(
         if (results.findings.any { it.sectionId != null && it.sectionId !in sectionIds }) {
             throw PackageImportException("inspection_results referenziert unbekannte Feststellungsabschnitte.")
         }
-        if (results.sectionProgress.any { it.sectionId !in sectionIds }) {
-            throw PackageImportException("inspection_results referenziert unbekannten Abschnittsfortschritt.")
-        }
         val findingIds = results.findings.map { it.findingId }.toSet()
         if (findingIds.size != results.findings.size) {
             throw PackageImportException("inspection_results enthält doppelte Feststellungs-IDs.")
+        }
+        if (results.followUps.any {
+                (it.questionId != null && it.questionId !in sectionByQuestion) ||
+                    (it.findingId != null && it.findingId !in findingIds)
+            }
+        ) {
+            throw PackageImportException("inspection_results enthält eine ungültige Nachbearbeitungsquelle.")
+        }
+        if (results.sectionProgress.any { it.sectionId !in sectionIds }) {
+            throw PackageImportException("inspection_results referenziert unbekannten Abschnittsfortschritt.")
         }
         val responseIds = results.responses.map {
             Triple(it.sectionId, it.questionId, it.fieldId)

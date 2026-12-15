@@ -59,6 +59,7 @@ internal val appDestinations = listOf(
     AppDestination("inspections/completed", "Abgeschlossene Kontrollen", "Kontrollen", NavigationGroup.INSPECTIONS),
     AppDestination("packages/all", "Pakete & Import", "Pakete & Import", NavigationGroup.ADMINISTRATION),
     AppDestination("packages/archived", "Importierte Akten", "Importierte Akten", NavigationGroup.ADMINISTRATION),
+    AppDestination("recovery", "Medienwiederherstellung", "Medienwiederherstellung", NavigationGroup.ADMINISTRATION),
     AppDestination("inspections/unsynced", "Synchronisationsstatus", "Synchronisationsstatus", NavigationGroup.ADMINISTRATION)
 )
 

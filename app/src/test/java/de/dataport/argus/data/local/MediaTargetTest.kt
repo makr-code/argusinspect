@@ -46,11 +46,34 @@ class MediaTargetTest {
         assertEquals(emptyList<MediaAttachmentEntity>(), dao.saved)
     }
 
+    @Test
+    fun promotingPendingMediaValidatesTargetBeforeAttachingAndDeleting() = runBlocking {
+        val dao = FakeMediaDao()
+        dao.pending = pending()
+        dao.promotePendingMedia("pending", attachment(questionId = "question-one"))
+        assertEquals(1, dao.saved.size)
+        assertEquals(null, dao.pending)
+        assertEquals(false, dao.lastModification == "now")
+
+        dao.current = dao.current.copy(status = "completed")
+        dao.pending = pending()
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { dao.promotePendingMedia("pending", attachment(questionId = "question-one")) }
+        }
+        assertEquals(1, dao.saved.size)
+        assertEquals("pending", dao.pending?.pendingId)
+    }
+
     private fun attachment(questionId: String? = null, findingId: String? = null) =
         MediaAttachmentEntity(
             "media", "one", questionId, findingId, "image/jpeg", "capture.jpg",
             "media/one/capture.jpg", null, "now", "person", "device", "checksum", "pending"
         )
+
+    private fun pending() = PendingMediaEntity(
+        "pending", "one", "media/one/capture.jpg", "capture.jpg", "image/jpeg", "jpg",
+        "question-one", null, "now", "person", "device", null, "pending"
+    )
 
     private class FakeMediaDao : ArgusDao by unsupportedMediaDao() {
         var current = InspectionEntity(
@@ -59,6 +82,8 @@ class MediaTargetTest {
         )
         val saved = mutableListOf<MediaAttachmentEntity>()
         var modifications = 0
+        var pending: PendingMediaEntity? = null
+        var lastModification: String? = null
 
         override suspend fun getInspection(id: String) = current.takeIf { it.inspectionId == id }
 
@@ -80,16 +105,27 @@ class MediaTargetTest {
 
         override suspend fun markInspectionModified(id: String, modifiedAt: String): Int {
             modifications++
+            lastModification = modifiedAt
             return if (current.inspectionId == id && current.status != "completed") 1 else 0
         }
 
         override suspend fun saveMedia(value: MediaAttachmentEntity) { saved += value }
+
+        override suspend fun getPendingMedia(pendingId: String) =
+            pending?.takeIf { it.pendingId == pendingId }
+
+        override suspend fun deletePendingMedia(pendingId: String) {
+            if (pending?.pendingId == pendingId) pending = null
+        }
 
         override suspend fun validateMediaTarget(id: String, questionId: String?, findingId: String?) =
             super<ArgusDao>.validateMediaTarget(id, questionId, findingId)
 
         override suspend fun saveInspectionMedia(value: MediaAttachmentEntity) =
             super<ArgusDao>.saveInspectionMedia(value)
+
+        override suspend fun promotePendingMedia(pendingId: String, value: MediaAttachmentEntity) =
+            super<ArgusDao>.promotePendingMedia(pendingId, value)
     }
 }
 

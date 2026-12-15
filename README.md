@@ -154,6 +154,14 @@ Nichtleere Antwortwerte aus der SQL-Datei werden beim Start einer Kontrolle als 
 übernommen. Kontrollantworten, Feststellungen, Fortschritt und Medienreferenzen werden lokal
 gespeichert; eine bestehende Paketversion wird nicht überschrieben. Fotos, Videos, Sprachaufnahmen
 und ausgewählte Dokumenttypen können lokal einer Frage oder Feststellung zugeordnet werden.
+Zusatzfeststellungen müssen bei ihrer Erfassung einem Paketabschnitt zugeordnet werden. Solange
+eine Kontrolle offen ist, können Feststellungen bearbeitet oder nach Bestätigung gelöscht werden.
+Feststellungen mit verknüpften Medien oder Nachbearbeitungen werden vor versehentlichem Löschen
+geschützt. Bei der Bearbeitung bleiben Erstellungsdatum und -person erhalten; der Änderungszeitpunkt
+wird mit in die Inspektionsakte exportiert. Altbestände ohne Abschnitt bleiben zur Anzeige lesbar
+und erhalten beim ersten Speichern eine gültige Abschnittszuordnung. Beim Anlegen, Bearbeiten,
+Verschieben oder Löschen einer Feststellung wird die Bestätigung jedes betroffenen Abschnitts
+zurückgesetzt und muss vor dem Abschluss erneut erfolgen.
 Abgeschlossene Kontrollen können über die Android-Dateiauswahl als versiegelte Inspektionsakte
 exportiert werden. Das ZIP enthält die ursprünglichen Paketdefinitionen, die Prüfergebnisse,
 zugehörige Medien und Integritätsprüfsummen. Es kann wieder importiert, aber nicht als neue
@@ -171,6 +179,14 @@ Ist bei der Kontrolle keine prüfende Person angegeben, bleibt diese Angabe auch
 sie wird nicht durch einen erfundenen Namen ersetzt.
 Der Export wird zunächst im privaten App-Speicher erstellt. Schlägt das anschließende Schreiben
 über den Dateianbieter fehl, kann die ausgewählte Zieldatei dennoch unvollständig sein.
+Aufnahmen werden vor dem Öffnen von Kamera, Video oder Sprachrekorder als offene Medienaktion
+vorgemerkt. Nicht leere Dateien aus abgebrochenen oder unterbrochenen Aufnahmen bleiben dadurch
+nach einem Neustart unter „Medienwiederherstellung“ auffindbar. Dort können sie erneut einem
+vorhandenen Prüfpunkt ihrer ursprünglichen Kontrolle zugeordnet oder verworfen werden. Vor der
+Zuordnung gelten dieselben Ziel-, Größen-, Dateityp- und Prüfsummenregeln wie bei regulären
+Aufnahmen. Nicht zugeordnete Dateien werden nicht exportiert; abgeschlossene Kontrollen können
+nur verworfen, aber nicht mehr verändert werden. Leere Abbruchdateien werden beim nächsten
+Abgleich bereinigt.
 
 ## Stand und Einschränkungen
 
@@ -178,20 +194,36 @@ Vorhanden sind Paketimport, lokale Kontrolle, die unterstützten dynamischen Fel
 Abweichungsdetails, Zusatzfeststellungen, Abschnittsvalidierung und ein Kontrollabschluss.
 Die Paketformate des Prototyps sind durch das Demo-Paket und die Importtests dokumentiert.
 
-Noch nicht umgesetzt sind die Auswertung konfigurierbarer UI-Regeln, ein echtes Backend und eine
-tatsächliche Synchronisation. Andere Paketmedien als JPEG, PNG und WebP werden extern geöffnet;
+Noch nicht umgesetzt sind ein echtes Backend und eine tatsächliche Synchronisation. Abschnitts-,
+Prüfpunkt- und Medienaktionen werden dagegen aus dem paketdefinierten Präsentationsvertrag ausgewertet.
+Andere Paketmedien als JPEG, PNG und WebP werden extern geöffnet;
 eine fachliche Bearbeitung von Paketmedien gibt es noch nicht. Der Mock markiert Kontrollen bewusst nicht als synchronisiert.
-Handlungs- oder Prüfbedarf wird getrennt für Prüfpunkte und Zusatzfeststellungen als erfasste Angabe
-gezählt; ein Bearbeitungsstatus für Maßnahmen und eine gesonderte Erfassung nachzureichender Unterlagen
-fehlen noch. Unvollständige oder ungültige Antworten können nach ausdrücklicher Warnung und Bestätigung
-dennoch abgeschlossen werden.
+Maßnahmen und nachzureichende Unterlagen werden als strukturierte Nachbearbeitungen mit Status,
+Verantwortlichen, Frist und Nachweis erfasst. Offene oder eingereichte Nachbearbeitungen erscheinen
+als Abschlusswarnung. Unvollständige oder ungültige Antworten können nach ausdrücklicher Warnung
+und Bestätigung dennoch abgeschlossen werden; nicht zugeordnete Medien müssen dagegen vorher
+zugeordnet oder verworfen sein.
 Gesamtbewertung und Nachkontrollbedarf können vor dem Abschluss ausdrücklich als Entwurf gespeichert
-werden. Noch nicht gespeicherte Eingaben können bei Prozessende verloren gehen.
+werden. Prüfpunkteingaben werden vor der Übernahme in die kanonischen Antwortdaten dauerhaft in
+Room vorgemerkt. Nach einem Prozessabbruch werden solche Werte wieder angezeigt und automatisch
+erneut gespeichert; schlägt die Übernahme fehl, bleibt die Eingabe sichtbar und kann erneut
+gespeichert werden. Kontrollen mit noch journalisierten Eingaben können nicht abgeschlossen werden.
+Journalisierte Entwürfe werden nicht in die versiegelte Inspektionsakte exportiert. Ein Prozessabbruch
+vor Abschluss des ersten lokalen Journal-Schreibvorgangs kann weiterhin zum Verlust der letzten
+unmittelbar eingegebenen Änderung führen.
+Aktenzeichen, Kontrollanlass, kontrollierende Person, Behörde beziehungsweise Organisation,
+Betriebszustand, Betreibervertretung und verantwortliche Person vor Ort können bis zum Abschluss
+in der Kontrollübersicht korrigiert werden. Kennungen von Kontrolle, Paket, Checkliste, Anlage und
+Gerät sowie Status und fachliche Bewertung bleiben dabei unverändert. Nach dem Abschluss ist die
+Inspektionsakte versiegelt und diese Metadaten sind unveränderlich. Das Speichern schützt mit dem
+ursprünglichen Änderungszeitpunkt gegen gleichzeitige oder zwischenzeitliche Änderungen.
 Medienergebnisse werden dem beim Start gewählten Prüfpunkt beziehungsweise der Feststellung
-zugeordnet. Abgewiesene Aufnahmen bleiben im privaten Speicher, können aber noch nicht über die
-Oberfläche wiederhergestellt werden. Laufende Sprachaufnahmen überstehen keinen Prozessabbruch;
-offene Speichervorgänge werden nicht als dauerhaft ausstehend wiederhergestellt. Eine bei
-Aufnahmeabbruch oder -fehler zurückgelassene Datei ist nicht zugeordnet und wird nicht exportiert.
+zugeordnet. Vorübergehend abgewiesene oder unterbrochene Aufnahmen können unter
+„Medienwiederherstellung“ erneut einem Prüfpunkt der ursprünglichen, noch offenen Kontrolle
+zugeordnet oder verworfen werden. Technisch unvollständige Video- oder Audiodateien nach einem
+harten Prozessabbruch sind nicht automatisch in eine abspielbare Datei rückführbar. Offene
+Speichervorgänge werden nicht als dauerhaft ausstehend wiederhergestellt. Noch nicht zugeordnete
+Dateien werden nicht exportiert.
 Ein vollständiger End-to-End-Test auf Android-Geräten, eine Sicherheits- und Datenschutzfreigabe,
 Zugriffskontrolle, Backup-/Wiederherstellungsstrategie und ein Betriebskonzept stehen aus.
 Der Prototyp darf deshalb nicht für echte behördliche Kontrollen oder sensible Daten eingesetzt werden.
