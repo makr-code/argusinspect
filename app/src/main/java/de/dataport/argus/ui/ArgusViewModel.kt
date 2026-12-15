@@ -19,6 +19,7 @@ import de.dataport.argus.data.local.MediaAttachmentEntity
 import de.dataport.argus.data.local.PendingMediaEntity
 import de.dataport.argus.data.local.SectionProgressEntity
 import de.dataport.argus.data.repository.ArgusRepository
+import de.dataport.argus.data.repository.EncryptedPackagePasswordRequiredException
 import de.dataport.argus.data.repository.InspectionExportRepository
 import de.dataport.argus.data.repository.MediaRepository
 import de.dataport.argus.diagnostics.DiagnosticLogger
@@ -29,6 +30,8 @@ import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.FollowUpKind
 import de.dataport.argus.domain.model.FollowUpStatus
 import de.dataport.argus.domain.model.initialResponses
+import de.dataport.argus.security.InspectionEnvelope
+import de.dataport.argus.security.AppLockManager
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -88,7 +91,8 @@ class ArgusViewModel @Inject constructor(
     private val exportRepository: InspectionExportRepository,
     private val savedStateHandle: SavedStateHandle,
     private val diagnosticLogger: DiagnosticLogger,
-    private val diagnosticReportRepository: DiagnosticReportRepository
+    private val diagnosticReportRepository: DiagnosticReportRepository,
+    private val appLockManager: AppLockManager
 ) : AndroidViewModel(app) {
     val packages = repository.packages.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val inspections = repository.inspections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -234,7 +238,23 @@ class ArgusViewModel @Inject constructor(
     fun discardSummary() {
         if (!mutableSummaryBusy.value) selectedId.value?.let { loadSummary(it) }
     }
-    fun importZip(uri: Uri) = runAction { repository.importZip(uri); mutableMessage.value = "Paket importiert." }
+    fun importZip(uri: Uri, onPasswordRequired: () -> Unit = {}) = runAction {
+        try {
+            repository.importZip(uri)
+            mutableMessage.value = "Paket importiert."
+        } catch (_: EncryptedPackagePasswordRequiredException) {
+            onPasswordRequired()
+        }
+    }
+
+    fun importZipEncrypted(uri: Uri, password: CharArray) = runAction {
+        try {
+            repository.importZip(uri, password)
+            mutableMessage.value = "Geschütztes Paket importiert."
+        } finally {
+            password.fill(0.toChar())
+        }
+    }
     fun importDemo(working: Boolean = false) = runAction {
         repository.importDemo(working)
         mutableMessage.value = "Demo-Paket importiert."
@@ -692,6 +712,7 @@ class ArgusViewModel @Inject constructor(
     fun exportInspection(uri: Uri) {
         val id = selectedId.value ?: return
         runAction {
+            appLockManager.requireUnlocked()
             val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
             check(current.status == "completed") { "Nur abgeschlossene Kontrollen können exportiert werden." }
             val resolver = getApplication<Application>().contentResolver
@@ -715,6 +736,7 @@ class ArgusViewModel @Inject constructor(
                                     target.write(buffer, 0, count)
                                 }
                             }
+
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
@@ -729,6 +751,71 @@ class ArgusViewModel @Inject constructor(
         }
     }
 
+    fun exportInspectionProtected(uri: Uri, password: CharArray) {
+        val id = selectedId.value ?: run {
+            password.fill(0.toChar())
+            return
+        }
+        runAction {
+            appLockManager.requireUnlocked()
+            try {
+                require(password.size >= InspectionEnvelope.PASSWORD_MIN_LENGTH) {
+                    "Das Passwort muss mindestens 12 Zeichen lang sein."
+                }
+                val current = dao.getInspection(id) ?: error("Die Kontrolle wurde nicht gefunden.")
+                check(current.status == "completed") {
+                    "Nur abgeschlossene Kontrollen können exportiert werden."
+                }
+                val resolver = getApplication<Application>().contentResolver
+                withContext(Dispatchers.IO) {
+                    val directory = File(getApplication<Application>().filesDir, "inspection_exports")
+                    check(directory.isDirectory || directory.mkdirs()) {
+                        "Das Exportverzeichnis kann nicht erstellt werden."
+                    }
+                    val stagedZip = File(directory, "${UUID.randomUUID()}.zip")
+                    val stagedEnvelope = File(directory, "${UUID.randomUUID()}.argus")
+                    try {
+                        stagedZip.outputStream().use { exportRepository.exportInspection(id, it) }
+                        currentCoroutineContext().ensureActive()
+                        stagedEnvelope.outputStream().use { encrypted ->
+                            stagedZip.inputStream().use { plaintext ->
+                                InspectionEnvelope.encode(
+                                    plaintext, encrypted, stagedZip.length(), password
+                                )
+                            }
+                        }
+                        currentCoroutineContext().ensureActive()
+                        try {
+                            val output = resolver.openOutputStream(uri, "wt")
+                                ?: error("Die Exportdatei kann nicht geöffnet werden.")
+                            output.use { target ->
+                                stagedEnvelope.inputStream().use { input ->
+                                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                                    while (true) {
+                                        currentCoroutineContext().ensureActive()
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        target.write(buffer, 0, count)
+                                    }
+                                }
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error("Der geschützte Export konnte nicht geschrieben werden. Die Zieldatei kann unvollständig sein.")
+                        }
+                    } finally {
+                        stagedZip.delete()
+                        stagedEnvelope.delete()
+                    }
+                }
+                mutableMessage.value = "Kontrolldaten wurden geschützt als ARGUS-Datei exportiert."
+            } finally {
+                password.fill(0.toChar())
+            }
+        }
+    }
+
     fun refreshDiagnostics() = diagnosticsAction {
         mutableDiagnosticEvents.value = diagnosticLogger.snapshot()
     }
@@ -740,6 +827,7 @@ class ArgusViewModel @Inject constructor(
     }
 
     fun exportDiagnostics(uri: Uri) = diagnosticsAction {
+        appLockManager.requireUnlocked()
         val resolver = getApplication<Application>().contentResolver
         withContext(Dispatchers.IO) {
             val staged = diagnosticReportRepository.createStagedReport()

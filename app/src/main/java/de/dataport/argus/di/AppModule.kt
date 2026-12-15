@@ -10,6 +10,7 @@ import dagger.hilt.components.SingletonComponent
 import de.dataport.argus.data.local.ArgusDatabase
 import de.dataport.argus.diagnostics.DiagnosticLogger
 import de.dataport.argus.diagnostics.LocalDiagnosticLogger
+import de.dataport.argus.security.AppLockManager
 import javax.inject.Singleton
 
 @Module
@@ -35,4 +36,8 @@ object AppModule {
     @Provides
     @Singleton
     fun diagnosticLogger(logger: LocalDiagnosticLogger): DiagnosticLogger = logger
+
+    @Provides
+    @Singleton
+    fun appLockManager(): AppLockManager = AppLockManager.production()
 }

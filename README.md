@@ -163,10 +163,15 @@ und erhalten beim ersten Speichern eine gültige Abschnittszuordnung. Beim Anleg
 Verschieben oder Löschen einer Feststellung wird die Bestätigung jedes betroffenen Abschnitts
 zurückgesetzt und muss vor dem Abschluss erneut erfolgen.
 Abgeschlossene Kontrollen können über die Android-Dateiauswahl als versiegelte Inspektionsakte
-exportiert werden. Das ZIP enthält die ursprünglichen Paketdefinitionen, die Prüfergebnisse,
+exportiert werden. Das kanonische ZIP enthält die ursprünglichen Paketdefinitionen, die Prüfergebnisse,
 zugehörige Medien und Integritätsprüfsummen. Es kann wieder importiert, aber nicht als neue
-Kontrolle gestartet werden. Der Export ist **unverschlüsselt** und muss vor unbefugtem Zugriff
-geschützt werden.
+Kontrolle gestartet werden. Neben der weiterhin ausdrücklich als **unverschlüsselt** bezeichneten
+ZIP-Option steht der passwortgeschützte Export als portierbare `.argus`-Datei zur Verfügung.
+Die `.argus`-Datei ist ein versionierter binärer Umschlag mit AES-256-GCM um das vollständig
+validierte, unveränderte kanonische ZIP; das ZIP-Format selbst wird nicht verändert. Das Passwort
+wird ausschließlich im Arbeitsspeicher verwendet und ist nicht wiederherstellbar. Auch geschützte
+Dateien und ihre Passwörter müssen sicher verwahrt werden. Beim Import erkennt die App ZIP und
+geschützte `.argus`-Pakete automatisch und fragt erst beim geschützten Format nach dem Passwort.
 Importierte abgeschlossene Akten lassen sich in der Paketverwaltung schreibgeschützt ansehen;
 Abschnitte, Antworten, Prüfstatus, Zusatzfeststellungen und Mediennamen sind dort sichtbar.
 JPEG-, PNG- und WebP-Bilder aus Paketmedien und lokalen Kontrollanhängen können nach
@@ -192,6 +197,23 @@ Mikrofonberechtigung. Wird diese abgelehnt, bietet die App abhängig vom Android
 eine erneute Anfrage oder den direkten Weg zu den App-Einstellungen an; Abbrechen bleibt möglich.
 Ändert sich während der Berechtigungsabfrage die ausgewählte beziehungsweise schreibbare Kontrolle,
 wird die alte Aufnahme ausdrücklich als veraltet verworfen und nicht gestartet.
+
+## App-Sperre
+
+Die Oberfläche startet gesperrt und wird nach mindestens zwei Minuten im Hintergrund erneut durch
+Android BiometricPrompt beziehungsweise die Geräteanmeldung geschützt. Kurze Unterbrechungen durch
+Kamera-, Dokument- oder Systemdialoge bleiben innerhalb dieses Zeitfensters nutzbar. Vor dem Export
+einer Inspektionsakte oder des Diagnoseberichts ist jeweils eine neue Gerätebestätigung erforderlich.
+Ohne eingerichtete Geräte- oder biometrische Anmeldung bleibt die App gesperrt und verweist auf die
+Android-Sicherheitseinstellungen. Das Aktivitätsfenster wird für Screenshots, Bildschirmaufnahmen
+und Vorschauinhalte im App-Umschalter als sicher markiert. Abbruch und fehlgeschlagene Erkennung
+legen die Anwendung nicht offen.
+
+Diese App-Sperre ist ausschließlich ein Zugriffsgate vor der Oberfläche. Phase 4A verschlüsselt
+Room-Daten, Medien oder temporäre Dateien nicht. Nur der ausdrücklich gewählte geschützte
+Export wird verschlüsselt; die unverschlüsselte ZIP-Option bleibt verfügbar. Die Sperre verändert
+weder die Android-Backupliste noch ersetzt sie Gerätesicherheit, sichere Entwicklung oder einen
+produktiven Sicherheitsnachweis.
 
 ## Stand und Einschränkungen
 

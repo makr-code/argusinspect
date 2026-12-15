@@ -13,6 +13,8 @@ import de.dataport.argus.diagnostics.DiagnosticDetailValue
 import de.dataport.argus.diagnostics.DiagnosticLogger
 import de.dataport.argus.diagnostics.DiagnosticOperation
 import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.security.InspectionEnvelope
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
@@ -41,7 +43,13 @@ class ArgusRepository @Inject constructor(
     val packages = dao.packages()
     val inspections = dao.inspections()
 
-    suspend fun importZip(uri: Uri): Unit = diagnosticLogger.track(
+    suspend fun isEncryptedPackage(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            InspectionEnvelope.isEnvelope(input)
+        } ?: error("Die Datei kann nicht geöffnet werden.")
+    }
+
+    suspend fun importZip(uri: Uri, password: CharArray? = null): Unit = diagnosticLogger.track(
         DiagnosticOperation.PACKAGE_IMPORT,
         listOf(
             DiagnosticDetailValue.sourceFile(),
@@ -53,8 +61,20 @@ class ArgusRepository @Inject constructor(
                 ?: error("Die Datei kann nicht geöffnet werden.")
             val stagedArchive = File(context.cacheDir, "package-import-${UUID.randomUUID()}.zip")
             try {
-                input.use { source ->
-                    stagedArchive.outputStream().use { copySourceArchive(source, it) }
+                BufferedInputStream(input).use { source ->
+                    source.mark(InspectionEnvelopeMagicLength)
+                    val encrypted = InspectionEnvelope.isEnvelope(source)
+                    source.reset()
+                    if (encrypted && password == null) {
+                        throw EncryptedPackagePasswordRequiredException()
+                    }
+                    stagedArchive.outputStream().use { staged ->
+                        if (encrypted) {
+                            InspectionEnvelope.decode(source, staged, requireNotNull(password))
+                        } else {
+                            copySourceArchive(source, staged)
+                        }
+                    }
                 }
                 currentCoroutineContext().ensureActive()
                 importArchive(stagedArchive)
@@ -214,3 +234,8 @@ class ArgusRepository @Inject constructor(
 }
 
 private const val MAX_SOURCE_ARCHIVE_BYTES = 200L * 1024 * 1024
+private const val InspectionEnvelopeMagicLength = 8
+
+class EncryptedPackagePasswordRequiredException : Exception(
+    "Für dieses Paket wird ein Passwort benötigt."
+)

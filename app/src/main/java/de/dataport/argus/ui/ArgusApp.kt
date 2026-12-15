@@ -73,6 +73,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
@@ -142,7 +143,8 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 fun ArgusApp(
     windowSizeClass: WindowSizeClass,
-    vm: ArgusViewModel = hiltViewModel()
+    vm: ArgusViewModel = hiltViewModel(),
+    reauthenticate: ((() -> Unit) -> Unit) = { it() }
 ) {
     val nav = rememberNavController()
     val context = LocalContext.current
@@ -193,6 +195,9 @@ fun ArgusApp(
     var pendingVoiceMediaInspectionId by remember { mutableStateOf<String?>(null) }
     var completionReview by remember { mutableStateOf<CompletionReview?>(null) }
     var inspectionMetadataRequest by remember { mutableStateOf<InspectionMetadataRequest?>(null) }
+    var protectedExportDialog by remember { mutableStateOf(false) }
+    var pendingProtectedPassword by remember { mutableStateOf<CharArray?>(null) }
+    var encryptedImportUri by remember { mutableStateOf<Uri?>(null) }
     var requestedInspectionId by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectionBeforeStart by rememberSaveable { mutableStateOf<String?>(null) }
     var waitingForStartedInspection by rememberSaveable { mutableStateOf(false) }
@@ -297,12 +302,23 @@ fun ArgusApp(
         }
     }
     val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.importZip(uri)
+        if (uri != null) vm.importZip(uri) { encryptedImportUri = uri }
     }
     val exportPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         if (uri != null) vm.exportInspection(uri)
+    }
+    val protectedExportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val password = pendingProtectedPassword
+        pendingProtectedPassword = null
+        if (uri != null && password != null) {
+            vm.exportInspectionProtected(uri, password)
+        } else {
+            password?.fill(0.toChar())
+        }
     }
     val diagnosticExportPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
@@ -578,6 +594,39 @@ fun ArgusApp(
             title = { Text("Hinweis") }, text = { Text(message.orEmpty()) },
             confirmButton = { TextButton(onClick = vm::clearMessage) { Text("OK") } }
         )
+        if (protectedExportDialog) {
+            PasswordDialog(
+                title = "Kontrolldaten geschützt exportieren",
+                confirmationRequired = true,
+                explanation = "Die portierbare .argus-Datei wird mit AES-256-GCM geschützt. Verwenden Sie mindestens 12 Zeichen. Das Passwort kann nicht wiederhergestellt werden.",
+                confirmLabel = "Weiter",
+                onDismiss = { protectedExportDialog = false },
+                onConfirm = { password ->
+                    pendingProtectedPassword = password
+                    protectedExportDialog = false
+                    runCatching {
+                        protectedExportPicker.launch("argus-kontrolldaten.argus")
+                    }.onFailure {
+                        pendingProtectedPassword?.fill(0.toChar())
+                        pendingProtectedPassword = null
+                        Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            )
+        }
+        encryptedImportUri?.let { uri ->
+            PasswordDialog(
+                title = "Geschütztes Paket importieren",
+                confirmationRequired = false,
+                explanation = "Geben Sie das Passwort der portierbaren .argus-Datei ein. Es wird weder gespeichert noch kann es wiederhergestellt werden.",
+                confirmLabel = "Importieren",
+                onDismiss = { encryptedImportUri = null },
+                onConfirm = { password ->
+                    encryptedImportUri = null
+                    vm.importZipEncrypted(uri, password)
+                }
+            )
+        }
         pendingPackage?.let { pkg ->
             StartDialog(pkg.title, onDismiss = { pendingPackage = null }) { data ->
                 completionReview = null
@@ -761,7 +810,11 @@ fun ArgusApp(
                         busy = diagnosticsBusy,
                         onRefresh = vm::refreshDiagnostics,
                         onClear = vm::clearDiagnostics,
-                        onExport = { diagnosticExportPicker.launch("argus-diagnostics.zip") }
+                        onExport = {
+                            reauthenticate {
+                                diagnosticExportPicker.launch("argus-diagnostics.zip")
+                            }
+                        }
                     )
                 }
             }
@@ -1154,12 +1207,24 @@ fun ArgusApp(
                             Text("Synchronisationsstatus: ${inspectionSyncLabel(activeInspection.syncStatus)}")
                             Text("Es ist kein Backend konfiguriert. Es werden derzeit keine Daten übertragen.")
                             if (readOnly) {
-                                Text("Die exportierte Inspektionsakte ist unverschlüsselt. Sie kann importiert, aber nicht als neue Kontrolle gestartet werden.")
+                                Text("Die Inspektionsakte kann wieder importiert, aber nicht als neue Kontrolle gestartet werden. Die unverschlüsselte ZIP-Option bleibt verfügbar.")
                                 Button(
-                                    onClick = { exportPicker.launch("argus-kontrolldaten.zip") },
+                                    onClick = {
+                                        reauthenticate {
+                                            exportPicker.launch("argus-kontrolldaten.zip")
+                                        }
+                                    },
                                     modifier = Modifier.testTag("inspection-export")
                                 ) {
-                                    Text("Kontrolldaten als ZIP exportieren")
+                                    Text("Unverschlüsselte ZIP exportieren")
+                                }
+                                Button(
+                                    onClick = {
+                                        reauthenticate { protectedExportDialog = true }
+                                    },
+                                    modifier = Modifier.testTag("inspection-protected-export")
+                                ) {
+                                    Text("Geschützt exportieren")
                                 }
                             }
                         }
@@ -1215,6 +1280,77 @@ private fun ActionCard(title: String, onClick: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) { Text(title) }
     }
+}
+
+@Composable
+private fun PasswordDialog(
+    title: String,
+    confirmationRequired: Boolean,
+    explanation: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (CharArray) -> Unit
+) {
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var attempted by remember { mutableStateOf(false) }
+    val validLength = password.length >= 12
+    val matching = !confirmationRequired || password == confirmation
+    val valid = validLength && matching
+    fun dismiss() {
+        password = ""
+        confirmation = ""
+        onDismiss()
+    }
+    AlertDialog(
+        onDismissRequest = ::dismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(explanation)
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Passwort") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    isError = attempted && !validLength,
+                    supportingText = {
+                        if (attempted && !validLength) Text("Mindestens 12 Zeichen erforderlich.")
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (confirmationRequired) {
+                    OutlinedTextField(
+                        value = confirmation,
+                        onValueChange = { confirmation = it },
+                        label = { Text("Passwort bestätigen") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        isError = attempted && !matching,
+                        supportingText = {
+                            if (attempted && !matching) Text("Die Passwörter stimmen nicht überein.")
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                attempted = true
+                if (valid) {
+                    val chars = password.toCharArray()
+                    password = ""
+                    confirmation = ""
+                    onConfirm(chars)
+                }
+            }) { Text(confirmLabel) }
+        },
+        dismissButton = { TextButton(onClick = ::dismiss) { Text("Abbrechen") } }
+    )
 }
 
 @Composable

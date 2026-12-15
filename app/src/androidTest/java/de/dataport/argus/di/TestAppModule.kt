@@ -10,6 +10,7 @@ import dagger.hilt.testing.TestInstallIn
 import de.dataport.argus.data.local.ArgusDatabase
 import de.dataport.argus.diagnostics.DiagnosticLogger
 import de.dataport.argus.diagnostics.LocalDiagnosticLogger
+import de.dataport.argus.security.AppLockManager
 import javax.inject.Singleton
 
 @Module
@@ -31,4 +32,8 @@ object TestAppModule {
     @Singleton
     fun diagnostics(@ApplicationContext context: Context): DiagnosticLogger =
         LocalDiagnosticLogger(context)
+
+    @Provides
+    @Singleton
+    fun appLockManager(): AppLockManager = AppLockManager.unlockedForTests()
 }

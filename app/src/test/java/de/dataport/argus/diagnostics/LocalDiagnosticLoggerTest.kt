@@ -1,6 +1,7 @@
 package de.dataport.argus.diagnostics
 
 import java.io.File
+import de.dataport.argus.security.InspectionEnvelopeException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -174,6 +175,24 @@ class LocalDiagnosticLoggerTest {
         assertFalse(serialized.contains(inspectionId))
         assertFalse(serialized.contains(userPath))
         assertTrue(serialized.contains("IMAGE"))
+    }
+
+    @Test
+    fun protectedImportFailureDoesNotLeakPassphraseToDiagnostics() = runBlocking {
+        val filesDirectory = temporary.newFolder("protected-import")
+        val logger = LocalDiagnosticLogger(filesDirectory)
+        val passphrase = "very-secret-passphrase"
+
+        runCatching {
+            logger.track<Unit>(DiagnosticOperation.PACKAGE_IMPORT) {
+                throw InspectionEnvelopeException("Unable to decrypt $passphrase")
+            }
+        }
+
+        val serialized = logger.snapshot().toString() +
+            File(filesDirectory, "diagnostics/events.jsonl").readText()
+        assertFalse(serialized.contains(passphrase))
+        assertTrue(serialized.contains("InspectionEnvelopeException"))
     }
 
     @Test
