@@ -84,6 +84,50 @@ class PackageParserTest {
         assertEquals("test", result.packageId)
         assertEquals("q1", result.sections.single().questions.single().id)
         assertEquals("\"Erfüllt\"", result.packageAnswers.single().valueJson)
+        assertTrue(result.tagCategories.isEmpty())
+        assertTrue(result.sections.single().questions.single().tagRefs.isEmpty())
+    }
+
+    @Test
+    fun validatesQuestionTagReferences() {
+        val taggedFiles = files +
+            ("manifest.yaml" to files.getValue("manifest.yaml").replace(
+                "package_data: package_data.sql",
+                "package_data: package_data.sql\n  tag_definitions: tags.yaml"
+            )) +
+            ("tags.yaml" to """
+                schema_version: "1.0"
+                categories:
+                  - id: thema
+                    label: Thema
+                    multi_select: false
+                    tags:
+                      - id: sicherheit
+                        label: Sicherheit
+                      - id: dokumente
+                        label: Dokumente
+            """.trimIndent()) +
+            ("checklist_definition.yaml" to files.getValue("checklist_definition.yaml").replace(
+                "response_schema: text",
+                "response_schema: text\n        tags:\n          - thema.sicherheit"
+            ))
+        val parsed = parser.parse(taggedFiles)
+        assertEquals(
+            listOf("thema.sicherheit"),
+            parsed.sections.single().questions.single().tagRefs
+        )
+        val unknown = taggedFiles + ("checklist_definition.yaml" to
+            taggedFiles.getValue("checklist_definition.yaml").replace("thema.sicherheit", "thema.unbekannt"))
+        assertThrows(PackageImportException::class.java) { parser.parse(unknown) }
+        val multiple = taggedFiles + ("checklist_definition.yaml" to
+            taggedFiles.getValue("checklist_definition.yaml").replace(
+                "- thema.sicherheit",
+                "- thema.sicherheit\n          - thema.dokumente"
+            ))
+        assertThrows(PackageImportException::class.java) { parser.parse(multiple) }
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(taggedFiles - "tags.yaml")
+        }
     }
 
     @Test

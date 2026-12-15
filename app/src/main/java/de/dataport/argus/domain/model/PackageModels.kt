@@ -15,6 +15,7 @@ data class ChecklistPackage(
     val checklistVersion: String,
     val sections: List<Section>,
     val schemas: Map<String, FieldSchema>,
+    val tagCategories: List<TagCategory> = emptyList(),
     val sectionContexts: Map<String, InspectionSectionContext> = emptyMap(),
     val measureUpdates: List<MeasureUpdate> = emptyList(),
     val packageAnswers: List<PackageAnswer> = emptyList(),
@@ -50,10 +51,22 @@ data class Question(
     val question: String,
     val authorityData: String = "",
     val legalReferences: List<String> = emptyList(),
+    val tagRefs: List<String> = emptyList(),
     val responseSchema: String,
     val followUpSchema: String = "",
     val required: Boolean = false
 )
+
+@Serializable
+data class TagCategory(
+    val id: String,
+    val label: String,
+    val multiSelect: Boolean = true,
+    val tags: List<TagDefinition>
+)
+
+@Serializable
+data class TagDefinition(val id: String, val label: String)
 
 @Serializable
 data class FieldSchema(

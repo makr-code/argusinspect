@@ -3,6 +3,7 @@ structure:
   checklist_definition: checklist.yaml
   form_schema: forms.yaml
   package_data: data.sql
+  tag_definitions: tags.yaml
 presentation:
   ui_definition: presentation.yaml
 storage:

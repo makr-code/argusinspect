@@ -1,5 +1,5 @@
 checklist_id: argus_demo_working
-checklist_version: "1.3"
+checklist_version: "1.4"
 sections:
   - id: organisation
     title: Organisation
@@ -13,13 +13,20 @@ sections:
 
           ![Anlagenübersicht](package://media/demo_overview.png)
         response_schema: assessment
+        tags:
+          - bereich.organisation
         required: true
       - id: documents
         question: Welche Unterlagen wurden eingesehen?
         response_schema: documents
+        tags:
+          - dokumentation.unterlagen
+          - thema.sicherheit
       - id: briefing
         question: Hat eine Sicherheitsunterweisung stattgefunden?
         response_schema: confirmation
+        tags:
+          - thema.sicherheit
   - id: facility
     title: Anlagenbegehung
     questions:
@@ -29,11 +36,19 @@ sections:
         legal_reference:
           - Genehmigungsbescheid und aktuelle Betriebsunterlagen
         response_schema: assessment
+        tags:
+          - bereich.anlagenbegehung
+          - thema.sicherheit
         follow_up_schema: standard_deviation
         required: true
       - id: observations
         question: Welche Beobachtungen wurden dokumentiert?
         response_schema: text
+        tags:
+          - bereich.anlagenbegehung
+          - thema.beobachtung
       - id: inspected_areas
         question: Welche Anlagenbereiche wurden bei der Begehung geprüft?
         response_schema: inspected_areas
+        tags:
+          - bereich.anlagenbegehung

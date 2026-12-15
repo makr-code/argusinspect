@@ -33,9 +33,16 @@ class PackageParser @Inject constructor(
     private val presentationParser: PresentationParser,
     private val sectionContextParser: SectionContextParser,
     private val measureUpdateParser: MeasureUpdateParser,
-    private val inspectionResultParser: InspectionResultParser
+    private val inspectionResultParser: InspectionResultParser,
+    private val tagDefinitionParser: TagDefinitionParser
 ) {
-    constructor() : this(PresentationParser(), SectionContextParser(), MeasureUpdateParser(), InspectionResultParser())
+    constructor() : this(
+        PresentationParser(),
+        SectionContextParser(),
+        MeasureUpdateParser(),
+        InspectionResultParser(),
+        TagDefinitionParser()
+    )
 
     companion object {
         private const val MANIFEST_PATH = "manifest.yaml"
@@ -354,6 +361,9 @@ class PackageParser @Inject constructor(
             val presentation = presentationParser.parse(files.getValue(layout.uiDefinition))
             val databaseContract = files.getValue(layout.databaseContract)
             val mediaContract = files.getValue(layout.mediaContract)
+            val tagCategories = layout.tagDefinitions
+                ?.let { tagDefinitionParser.parse(files.getValue(it), it) }
+                .orEmpty()
             val sql = parseSql(files.getValue(layout.packageData))
             validateInspectionIdentity(manifest, sql)
             val invalidMedia = media.firstOrNull {
@@ -432,16 +442,51 @@ class PackageParser @Inject constructor(
                         }
                         else -> throw PackageImportException("Ungültiger Rechtsbezug bei '$questionId'.")
                     }
+                    val tagRefs = when (val rawTags = question["tags"]) {
+                        null -> emptyList()
+                        is List<*> -> rawTags.map {
+                            (it as? String)?.takeIf(String::isNotBlank)
+                                ?: throw PackageImportException("Ungültige Tag-Referenz bei '$questionId'.")
+                        }
+                        else -> throw PackageImportException("Ungültige Tag-Referenzen bei '$questionId'.")
+                    }
+                    if (tagRefs.distinct().size != tagRefs.size) {
+                        throw PackageImportException("Doppelte Tag-Referenz bei '$questionId'.")
+                    }
                     Question(
                         id = questionId,
                         question = question.required("question"),
                         authorityData = question.optional("authority_data"),
                         legalReferences = references,
+                        tagRefs = tagRefs,
                         responseSchema = schemaId,
                         followUpSchema = followUpSchema,
                         required = required
                     )
                 })
+            }
+            val tagReferences = tagCategories.associate { category ->
+                category.id to category.tags.map { tag -> "${category.id}.${tag.id}" }.toSet()
+            }
+            sections.flatMap { it.questions }.forEach { question ->
+                question.tagRefs.forEach { ref ->
+                    val categoryId = ref.substringBefore('.', missingDelimiterValue = "")
+                    if (ref.count { it == '.' } != 1 ||
+                        tagReferences[categoryId]?.contains(ref) != true
+                    ) {
+                        throw PackageImportException(
+                            "Prüfpunkt '${question.id}' referenziert unbekannten Tag '$ref'."
+                        )
+                    }
+                }
+                tagCategories.filterNot { it.multiSelect }.forEach { category ->
+                    val count = question.tagRefs.count { it.startsWith("${category.id}.") }
+                    if (count > 1) {
+                        throw PackageImportException(
+                            "Prüfpunkt '${question.id}' referenziert mehrere Tags der Kategorie '${category.id}'."
+                        )
+                    }
+                }
             }
             sections.flatMap { it.questions }.forEach { question ->
                 val issues = questionMarkdownIssues(question.question, media) +
@@ -530,6 +575,7 @@ class PackageParser @Inject constructor(
                 checklistVersion = sql.metadata.getValue("checklist_version"),
                 sections = sections,
                 schemas = schemas,
+                tagCategories = tagCategories,
                 sectionContexts = sectionContexts,
                 measureUpdates = measureUpdates,
                 packageAnswers = sql.answers,
@@ -571,13 +617,14 @@ class PackageParser @Inject constructor(
         val sectionDocuments: List<SectionDocumentLayout>,
         val measureUpdates: String?,
         val inspectionResults: String?,
-        val integrityManifest: String?
+        val integrityManifest: String?,
+        val tagDefinitions: String?
     ) {
         fun referencedFiles() = listOf(
             checklistDefinition, formSchema, packageData, uiDefinition, databaseContract, mediaContract, MANIFEST_PATH
         ) + sectionDocuments.flatMap { listOfNotNull(it.history, it.preAssignment) } +
             listOfNotNull(measureUpdates, inspectionResults) +
-            listOfNotNull(integrityManifest)
+            listOfNotNull(integrityManifest, tagDefinitions)
     }
 
     private data class SectionDocumentLayout(
@@ -638,7 +685,7 @@ class PackageParser @Inject constructor(
         val unknownStructure = structure.keys.filterNot {
             it in setOf(
                 "checklist_definition", "form_schema", "package_data",
-                "section_contexts", "measure_updates"
+                "section_contexts", "measure_updates", "tag_definitions"
             )
         }
         if (unknownStructure.isNotEmpty()) {
@@ -707,6 +754,7 @@ class PackageParser @Inject constructor(
             mediaDirectory = mediaDirectory,
             sectionDocuments = sectionDocuments,
             measureUpdates = measureUpdates,
+            tagDefinitions = structure.optionalPath("tag_definitions"),
             inspectionResults = inspectionResults,
             integrityManifest = integrityManifest
         )

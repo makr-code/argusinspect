@@ -98,7 +98,7 @@ class MainActivityAccessibilityTest {
         }
         compose.onNodeWithText("OK").performClick()
         compose.onNodeWithTag(
-            "package-select:argus_demo_working:1.3"
+            "package-select:argus_demo_working:1.4"
         ).performClick()
         compose.waitUntilNodeExists("start-inspection-confirm")
         compose.onNodeWithText("Aktenzeichen").performTextInput("A11Y-001")

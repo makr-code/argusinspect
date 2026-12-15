@@ -39,6 +39,8 @@ class PackageTemplateRepositoryTest {
             firstImport.sections.single().questions.single().responseSchema
         )
         assertEquals("text", firstImport.schemas.getValue("replace_me_text").type)
+        assertEquals("thema.platzhalter", firstImport.sections.single().questions.single().tagRefs.single())
+        assertEquals("thema", firstImport.tagCategories.single().id)
         assertEquals(emptyMap<String, String>(), firstImport.presentation.sectionOverrides)
         assertEquals(emptyMap<String, String>(), firstImport.presentation.questionOverrides)
         assertEquals(
@@ -56,7 +58,7 @@ class PackageTemplateRepositoryTest {
         }
         val required = listOf(
             "checklist.yaml", "data.sql", "database.yaml", "forms.yaml", "manifest.yaml",
-            "media.yaml", "media/ANLEITUNG.txt", "presentation.yaml"
+            "media.yaml", "media/ANLEITUNG.txt", "presentation.yaml", "tags.yaml"
         )
         assertEquals(required, entries.keys.toList())
         assertEquals(required, entries.keys.toList().sorted())
@@ -68,6 +70,7 @@ class PackageTemplateRepositoryTest {
         assertTrue("neuverpack" in instructions.lowercase())
         assertTrue("checklist_id und checklist_version müssen" in instructions)
         assertTrue("binäre Bild-, Audio-, Video- und PDF-Medien" in instructions)
+        assertTrue("multi_select" in instructions)
 
         parser.readZip(ByteArrayInputStream(bytes))
         val repeated = ByteArrayOutputStream()

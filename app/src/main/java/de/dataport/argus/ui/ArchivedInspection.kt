@@ -185,6 +185,7 @@ internal fun ArchivedInspectionScreen(
                                         MaterialTheme.typography.titleMedium
                                     )
                                 }
+                                QuestionTagBadges(question, pkg.tagCategories)
                                 if (fields.isEmpty()) Text("Keine Antwort dokumentiert")
                                 val visibleFields = (if (compact && !expanded) {
                                     fields.filter { it.fieldId == "answer" }

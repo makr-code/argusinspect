@@ -980,7 +980,37 @@ fun ArgusApp(
                         enabled = !readOnly,
                         onClick = { findingDialog = FindingDialogRequest() }
                     ) { Text("Feststellung hinzufügen") }
-                    activePackage.sections.forEach { section ->
+                    var tagQuery by remember(activePackage.packageId, activePackage.packageVersion) {
+                        mutableStateOf("")
+                    }
+                    var selectedTags by remember(activePackage.packageId, activePackage.packageVersion) {
+                        mutableStateOf<Map<String, Set<String>>>(emptyMap())
+                    }
+                    var alphabeticalTags by remember(activePackage.packageId, activePackage.packageVersion) {
+                        mutableStateOf(false)
+                    }
+                    InspectionTagFilterPanel(
+                        activePackage.tagCategories,
+                        tagQuery,
+                        selectedTags,
+                        alphabeticalTags,
+                        { tagQuery = it },
+                        { selectedTags = it },
+                        { alphabeticalTags = it }
+                    )
+                    var visibleQuestionCount = 0
+                    activePackage.sections.forEach sectionLoop@{ section ->
+                        val visibleQuestions = filterQuestions(
+                            section.questions,
+                            section.title,
+                            activePackage.tagCategories,
+                            selectedTags,
+                            tagQuery,
+                            alphabeticalTags
+                        )
+                        visibleQuestionCount += visibleQuestions.size
+                        val forceVisible = sectionRequest?.sectionId == section.id
+                        if (visibleQuestions.isEmpty() && !forceVisible) return@sectionLoop
                         val sectionPresentation = activePresentation.sections[section.id]
                             ?: error("Für Abschnitt '${section.id}' fehlt die Präsentationsdefinition.")
                         var expanded by remember(section.id, sectionPresentation.initiallyExpanded) {
@@ -1046,7 +1076,8 @@ fun ArgusApp(
                                             activePackage
                                         )
                                     }
-                                    section.questions.forEach { q ->
+                                    (if (forceVisible && visibleQuestions.isEmpty()) section.questions
+                                    else visibleQuestions).forEach { q ->
                                         val questionPresentation = activePresentation.questions[q.id]
                                             ?: error("Für Prüfpunkt '${q.id}' fehlt die Präsentationsdefinition.")
                                         key(activeInspection.inspectionId, q.id) {
@@ -1054,6 +1085,7 @@ fun ArgusApp(
                                                 q, activePackage.schemas[q.responseSchema]?.type.orEmpty(),
                                                 activePackage.schemas[q.responseSchema]?.options.orEmpty(),
                                                 questionPresentation,
+                                                activePackage.tagCategories,
                                                 activePackage.presentation.inspection.reviewFieldId,
                                                 responses, media.filter { it.questionId == q.id },
                                                 activePackage.packagedMedia,
@@ -1138,6 +1170,9 @@ fun ArgusApp(
                                 }
                             }
                         }
+                    }
+                    if (visibleQuestionCount == 0) {
+                        Text("Keine Prüfpunkte entsprechen den aktuellen Filterkriterien.")
                     }
                     Text("Zusatzfeststellungen: ${findings.size}", style = MaterialTheme.typography.titleMedium)
                     findings.forEach { finding ->
@@ -2352,6 +2387,7 @@ private fun QuestionCard(
     type: String,
     options: List<String>,
     presentation: ResolvedQuestionPresentation,
+    tagCategories: List<de.dataport.argus.domain.model.TagCategory>,
     reviewFieldId: String?,
     responses: List<InspectionResponseEntity>,
     media: List<MediaAttachmentEntity>,
@@ -2457,6 +2493,7 @@ private fun QuestionCard(
                     MaterialTheme.typography.titleMedium
                 )
             }
+            QuestionTagBadges(question, tagCategories)
             if (presentation.badge == QuestionBadge.FOLLOW_UP) {
                 Text("Nachkontrolle", color = MaterialTheme.colorScheme.primary)
             }

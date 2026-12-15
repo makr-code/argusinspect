@@ -33,7 +33,8 @@ Mindestens Android 8.0 (API 26) ist erforderlich.
   Abweichungsdetails und synthetischen Anlagenfotos zum direkten Ausprobieren.
 - `app/src/main/assets/demo_working`: eigenständiges, bearbeitbares Demo-Paket mit zwei Abschnitten,
   kompakten Prüfkarten und konfigurierten Prüfpunkt-Checkboxen. Es enthält Einfachauswahl, kurze
-  und längere Mehrfachauswahl, eine fachliche Checkbox und Freitext; die Antworten sind zunächst leer.
+  und längere Mehrfachauswahl, eine fachliche Checkbox und Freitext sowie paketdefinierte
+  Kategorien, Tags, Filter und Suche; die Antworten sind zunächst leer.
 
 `manifest.yaml` ist der Einstiegspunkt des transportablen Paketcontainers. Ab Format `2` referenziert
 das Manifest unter `structure`, `presentation` und `storage` sämtliche Vertragsdateien sowie den
@@ -48,10 +49,17 @@ Demo unverändert mit ihrem damaligen Status `open`; der 2026-Nachweis ist kein 
 2025-Akte.
 Die abgeschlossene Demo-Akte bleibt unverändert; für eine neue Kontrolle kann stattdessen das
 bearbeitbare Demo-Paket separat importiert werden. Bereits importierte Paketversionen werden nicht
-überschrieben. Die aktualisierte bearbeitbare Demo trägt Paket- und Checklistenfassung `1.3` und kann
+überschrieben. Die aktualisierte bearbeitbare Demo trägt Paket- und Checklistenfassung `1.4` und kann
 neben der bisherigen Fassung `1.0` importiert werden.
-Die aktuelle Fassung `1.3` demonstriert Fragetexte mit Absätzen, Fettdruck, Kursivschrift,
-einfachen Listen und einem eingebetteten Paketbild.
+Die aktuelle Fassung `1.4` demonstriert Fragetexte mit Absätzen, Fettdruck, Kursivschrift,
+einfachen Listen und einem eingebetteten Paketbild sowie die Kategorien `Bereich`, `Thema` und
+`Dokumentation`.
+
+`structure.tag_definitions` kann optional auf eine `tags.yaml` mit `schema_version: "1.0"` zeigen.
+Sie definiert Kategorien und Tags paketweit; Fragen referenzieren sie als `kategorie.tag`. Innerhalb
+einer Kategorie wird bei Auswahl von mehreren Tags entweder mit `multi_select: true` ODER verknüpft
+und bei gefilterter Suche über mehrere Kategorien UND verknüpft. Tags werden nicht zur Laufzeit
+angelegt. Fehlt die Dateiangabe, bleiben ältere Pakete vollständig kompatibel und enthalten keine Tags.
 
 Zugelassen sind JPEG, PNG, WebP, HEIC, MP4, MOV, M4A, MP3, WAV, OGG, PDF, TXT und CSV. Die YAML-Dateien
 können in beliebigen sicheren Unterordnern liegen. Nicht referenzierte Dateien müssen sich innerhalb
