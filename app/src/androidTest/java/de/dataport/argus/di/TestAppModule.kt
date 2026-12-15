@@ -8,9 +8,13 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dagger.hilt.testing.TestInstallIn
 import de.dataport.argus.data.local.ArgusDatabase
+import de.dataport.argus.data.remote.FakeInspectionSyncRepository
 import de.dataport.argus.diagnostics.DiagnosticLogger
 import de.dataport.argus.diagnostics.LocalDiagnosticLogger
+import de.dataport.argus.domain.repository.InspectionSyncRepository
 import de.dataport.argus.security.AppLockManager
+import de.dataport.argus.sync.CanonicalInspectionSyncArchiveStager
+import de.dataport.argus.sync.InspectionSyncArchiveStager
 import javax.inject.Singleton
 
 @Module
@@ -32,6 +36,17 @@ object TestAppModule {
     @Singleton
     fun diagnostics(@ApplicationContext context: Context): DiagnosticLogger =
         LocalDiagnosticLogger(context)
+
+    @Provides
+    @Singleton
+    fun inspectionSyncRepository(repository: FakeInspectionSyncRepository): InspectionSyncRepository =
+        repository
+
+    @Provides
+    @Singleton
+    fun inspectionSyncArchiveStager(
+        stager: CanonicalInspectionSyncArchiveStager
+    ): InspectionSyncArchiveStager = stager
 
     @Provides
     @Singleton

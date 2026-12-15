@@ -68,6 +68,34 @@ data class InspectionEntity(
     @ColumnInfo(defaultValue = "''") val requiredFollowUp: String = ""
 )
 
+object SyncOutboxStatus {
+    const val QUEUED = "queued"
+    const val RUNNING = "running"
+    const val RETRY_WAIT = "retry_wait"
+    const val NOT_CONFIGURED = "not_configured"
+    const val ACCEPTED = "accepted"
+    const val CONFLICT = "conflict"
+    const val REJECTED = "rejected"
+
+    val outstanding = listOf(QUEUED, RUNNING, RETRY_WAIT, NOT_CONFIGURED)
+}
+
+@Entity(
+    indices = [
+        Index(value = ["inspectionId"], unique = true)
+    ]
+)
+data class SyncOutboxEntity(
+    @PrimaryKey val operationId: String,
+    val inspectionId: String,
+    val status: String,
+    val attemptCount: Int,
+    val nextAttemptAt: String?,
+    val createdAt: String,
+    val updatedAt: String,
+    val lastResultCode: String?
+)
+
 @Entity(indices = [Index(value = ["inspectionId", "questionId", "fieldId"], unique = true)])
 data class InspectionResponseEntity(
     @PrimaryKey val responseId: String,

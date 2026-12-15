@@ -15,6 +15,7 @@ import de.dataport.argus.domain.model.followUpTitle
 import de.dataport.argus.domain.model.validateFollowUp
 import de.dataport.argus.domain.model.validateFollowUpTransition
 import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
@@ -473,7 +474,204 @@ interface ArgusDao {
         check(updateCompletedInspection(id, assessment, followUp, completedAt) == 1) {
             "Die Kontrolle wurde bereits abgeschlossen oder nicht gefunden."
         }
+        enqueueCompletedInspectionSync(id, UUID.randomUUID().toString(), completedAt)
     }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSyncOutbox(value: SyncOutboxEntity): Long
+
+    @Query("SELECT * FROM SyncOutboxEntity WHERE operationId = :operationId")
+    suspend fun getSyncOutbox(operationId: String): SyncOutboxEntity?
+
+    @Query("SELECT * FROM SyncOutboxEntity WHERE inspectionId = :inspectionId")
+    suspend fun getSyncOutboxForInspection(inspectionId: String): SyncOutboxEntity?
+
+    suspend fun getOutboxForInspection(inspectionId: String): SyncOutboxEntity? =
+        getSyncOutboxForInspection(inspectionId)
+
+    @Query("SELECT * FROM SyncOutboxEntity ORDER BY createdAt")
+    fun syncOutbox(): Flow<List<SyncOutboxEntity>>
+
+    @Query("SELECT * FROM SyncOutboxEntity ORDER BY createdAt")
+    suspend fun listSyncOutbox(): List<SyncOutboxEntity>
+
+    @Query(
+        """SELECT * FROM SyncOutboxEntity
+        WHERE status IN ('queued', 'running', 'retry_wait', 'not_configured')
+        ORDER BY COALESCE(nextAttemptAt, createdAt), createdAt"""
+    )
+    suspend fun getOutstandingSyncOutbox(): List<SyncOutboxEntity>
+
+    suspend fun getOutstandingOutbox(): List<SyncOutboxEntity> = getOutstandingSyncOutbox()
+
+    @Query(
+        """SELECT * FROM SyncOutboxEntity
+        WHERE (status IN ('queued', 'retry_wait', 'not_configured')
+          AND (nextAttemptAt IS NULL OR nextAttemptAt <= :now))
+        OR (status = 'running' AND updatedAt <= :leaseExpiredBefore)
+        ORDER BY COALESCE(nextAttemptAt, createdAt), createdAt
+        LIMIT 1"""
+    )
+    suspend fun getNextSyncOutbox(now: String, leaseExpiredBefore: String): SyncOutboxEntity?
+
+    @Query(
+        """UPDATE SyncOutboxEntity
+        SET status = 'running', attemptCount = attemptCount + 1, updatedAt = :now
+        WHERE operationId = :operationId
+        AND ((status IN ('queued', 'retry_wait', 'not_configured')
+          AND (nextAttemptAt IS NULL OR nextAttemptAt <= :now))
+          OR (status = 'running' AND updatedAt <= :leaseExpiredBefore))"""
+    )
+    suspend fun claimSyncOutboxRow(
+        operationId: String,
+        now: String,
+        leaseExpiredBefore: String
+    ): Int
+
+    @Transaction
+    suspend fun claimSyncOutbox(
+        operationId: String,
+        now: String
+    ): SyncOutboxEntity? = claimSyncOutboxWithLease(
+        operationId,
+        now,
+        Instant.parse(now).minusSeconds(15L * 60L).toString()
+    )
+
+    @Transaction
+    suspend fun claimSyncOutboxWithLease(
+        operationId: String,
+        now: String,
+        leaseExpiredBefore: String
+    ): SyncOutboxEntity? {
+        if (claimSyncOutboxRow(operationId, now, leaseExpiredBefore) != 1) return null
+        return getSyncOutbox(operationId)
+    }
+
+    @Transaction
+    suspend fun enqueueCompletedInspectionSync(
+        inspectionId: String,
+        operationId: String,
+        completedAt: String
+    ): SyncOutboxEntity {
+        val existing = getSyncOutboxForInspection(inspectionId)
+        if (existing != null) return existing
+        check(getInspection(inspectionId)?.status == "completed") {
+            "Nur abgeschlossene Kontrollen können in die lokale Synchronisationswarteschlange."
+        }
+        insertSyncOutbox(
+            SyncOutboxEntity(
+                operationId = operationId,
+                inspectionId = inspectionId,
+                status = SyncOutboxStatus.QUEUED,
+                attemptCount = 0,
+                nextAttemptAt = null,
+                createdAt = completedAt,
+                updatedAt = completedAt,
+                lastResultCode = null
+            )
+        )
+        return requireNotNull(getSyncOutboxForInspection(inspectionId))
+    }
+
+    @Query(
+        """UPDATE SyncOutboxEntity
+        SET status = :status, nextAttemptAt = :nextAttemptAt,
+            updatedAt = :settledAt, lastResultCode = :resultCode
+        WHERE operationId = :operationId AND status = 'running' AND updatedAt = :expectedUpdatedAt"""
+    )
+    suspend fun updateRunningSyncOutbox(
+        operationId: String,
+        expectedUpdatedAt: String,
+        status: String,
+        nextAttemptAt: String?,
+        settledAt: String,
+        resultCode: String
+    ): Int
+
+    @Query(
+        """UPDATE InspectionEntity SET syncStatus = 'synced'
+        WHERE inspectionId = :inspectionId AND status = 'completed'"""
+    )
+    suspend fun markInspectionSynced(inspectionId: String): Int
+
+    @Transaction
+    suspend fun markSyncOutboxAccepted(
+        operationId: String,
+        expectedUpdatedAt: String,
+        settledAt: String,
+        resultCode: String = "accepted"
+    ): Boolean {
+        val inspectionId = getSyncOutbox(operationId)?.inspectionId ?: return false
+        if (updateRunningSyncOutbox(
+                operationId, expectedUpdatedAt, SyncOutboxStatus.ACCEPTED, null, settledAt, resultCode
+            ) != 1
+        ) return false
+        check(markInspectionSynced(inspectionId) == 1) {
+            "Die abgeschlossene Kontrolle wurde nicht gefunden."
+        }
+        return true
+    }
+
+    @Transaction
+    suspend fun markSyncOutboxRetry(
+        operationId: String,
+        expectedUpdatedAt: String,
+        nextAttemptAt: String,
+        settledAt: String,
+        resultCode: String
+    ): Boolean = updateRunningSyncOutbox(
+        operationId,
+        expectedUpdatedAt,
+        SyncOutboxStatus.RETRY_WAIT,
+        nextAttemptAt,
+        settledAt,
+        resultCode
+    ) == 1
+
+    @Transaction
+    suspend fun markSyncOutboxNotConfigured(
+        operationId: String,
+        expectedUpdatedAt: String,
+        settledAt: String
+    ): Boolean = updateRunningSyncOutbox(
+        operationId,
+        expectedUpdatedAt,
+        SyncOutboxStatus.NOT_CONFIGURED,
+        null,
+        settledAt,
+        SyncOutboxStatus.NOT_CONFIGURED
+    ) == 1
+
+    @Transaction
+    suspend fun markSyncOutboxConflict(
+        operationId: String,
+        expectedUpdatedAt: String,
+        settledAt: String,
+        resultCode: String
+    ): Boolean = updateRunningSyncOutbox(
+        operationId,
+        expectedUpdatedAt,
+        SyncOutboxStatus.CONFLICT,
+        null,
+        settledAt,
+        resultCode
+    ) == 1
+
+    @Transaction
+    suspend fun markSyncOutboxRejected(
+        operationId: String,
+        expectedUpdatedAt: String,
+        settledAt: String,
+        resultCode: String
+    ): Boolean = updateRunningSyncOutbox(
+        operationId,
+        expectedUpdatedAt,
+        SyncOutboxStatus.REJECTED,
+        null,
+        settledAt,
+        resultCode
+    ) == 1
 
     @Query("SELECT * FROM DynamicFindingEntity WHERE inspectionId = :id ORDER BY createdAt")
     fun findings(id: String): Flow<List<DynamicFindingEntity>>

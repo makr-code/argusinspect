@@ -11,9 +11,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PackageMetadataEntity::class, ChecklistPackageAnswerEntity::class,
         InspectionResponseEntity::class, AnswerDraftEntity::class,
         DynamicFindingEntity::class, MediaAttachmentEntity::class,
-        PendingMediaEntity::class, FollowUpItemEntity::class, SectionProgressEntity::class
+        PendingMediaEntity::class, FollowUpItemEntity::class, SectionProgressEntity::class,
+        SyncOutboxEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class ArgusDatabase : RoomDatabase() {
@@ -116,6 +117,26 @@ abstract class ArgusDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     "UPDATE DynamicFindingEntity SET updatedAt = createdAt WHERE updatedAt = ''"
+                )
+            }
+        }
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS SyncOutboxEntity (
+                        operationId TEXT NOT NULL PRIMARY KEY,
+                        inspectionId TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        attemptCount INTEGER NOT NULL,
+                        nextAttemptAt TEXT,
+                        createdAt TEXT NOT NULL,
+                        updatedAt TEXT NOT NULL,
+                        lastResultCode TEXT
+                    )"""
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_SyncOutboxEntity_inspectionId " +
+                        "ON SyncOutboxEntity(inspectionId)"
                 )
             }
         }

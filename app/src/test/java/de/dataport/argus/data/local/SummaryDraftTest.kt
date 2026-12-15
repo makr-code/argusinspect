@@ -81,9 +81,25 @@ class SummaryDraftTest {
         Unit
     }
 
+    @Test
+    fun completionEnqueuesOneLocalSyncOperation() = runBlocking {
+        val dao = FakeDao()
+        dao.saveSummaryDraft("one", "Bewertung", "", "", "", "later")
+        val review = dao.reviewCompletion("one", "Bewertung", "")
+
+        dao.completeInspection("one", "Bewertung", "", "2026-01-01T00:00:00Z", review)
+
+        assertEquals("completed", dao.current.status)
+        assertEquals("sync_pending", dao.current.syncStatus)
+        assertEquals("one", dao.outbox?.inspectionId)
+        assertEquals(SyncOutboxStatus.QUEUED, dao.outbox?.status)
+        assertEquals(0, dao.outbox?.attemptCount)
+    }
+
     private class FakeDao : ArgusDao by unsupportedDao() {
         val followUps = mutableListOf<FollowUpItemEntity>()
         val pendingMedia = mutableListOf<PendingMediaEntity>()
+        var outbox: SyncOutboxEntity? = null
         var current = InspectionEntity(
             "one", "pkg", "1", "checklist", "1", "facility", "draft", "start",
             null, "person", "device", "1", "draft", "start"
@@ -139,9 +155,31 @@ class SummaryDraftTest {
         override suspend fun updateCompletedInspection(
             id: String, assessment: String, followUp: String, completedAt: String
         ): Int {
-            current = current.copy(status = "completed")
+            current = current.copy(
+                status = "completed",
+                syncStatus = "sync_pending",
+                overallAssessment = assessment,
+                requiredFollowUp = followUp,
+                completedAt = completedAt,
+                lastModifiedAt = completedAt
+            )
             return 1
         }
+
+        override suspend fun getSyncOutboxForInspection(inspectionId: String) =
+            outbox?.takeIf { it.inspectionId == inspectionId }
+
+        override suspend fun insertSyncOutbox(value: SyncOutboxEntity): Long {
+            if (outbox != null) return -1
+            outbox = value
+            return 1
+        }
+
+        override suspend fun enqueueCompletedInspectionSync(
+            inspectionId: String, operationId: String, completedAt: String
+        ) = super<ArgusDao>.enqueueCompletedInspectionSync(
+            inspectionId, operationId, completedAt
+        )
     }
 }
 

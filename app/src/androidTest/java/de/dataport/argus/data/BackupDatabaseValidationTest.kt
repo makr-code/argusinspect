@@ -66,7 +66,7 @@ class BackupDatabaseValidationTest {
         val database = Room.databaseBuilder(context, ArgusDatabase::class.java, file.absolutePath)
             .build()
         try {
-            require(database.openHelper.writableDatabase.version == 7)
+            require(database.openHelper.writableDatabase.version == 8)
         } finally {
             database.close()
         }

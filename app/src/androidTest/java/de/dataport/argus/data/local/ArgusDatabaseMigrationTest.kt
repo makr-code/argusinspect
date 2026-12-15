@@ -37,15 +37,15 @@ class ArgusDatabaseMigrationTest {
     }
 
     @Test
-    fun exportedCurrentSchemaCanCreateVersionSevenDatabase() {
-        val name = "schema-version-seven.db"
+    fun exportedCurrentSchemaCanCreateVersionEightDatabase() {
+        val name = "schema-version-eight.db"
         databaseNames += name
-        migrationTestHelper.createDatabase(name, 7).close()
+        migrationTestHelper.createDatabase(name, 8).close()
     }
 
     @Test
-    fun everyHistoricalVersionMigratesToVersionSevenWithoutLosingRows() {
-        for (startVersion in 1..6) {
+    fun everyHistoricalVersionMigratesToVersionEightWithoutLosingRows() {
+        for (startVersion in 1..7) {
             val name = "migration-start-$startVersion.db"
             databaseNames += name
             context.deleteDatabase(name)
@@ -83,8 +83,9 @@ class ArgusDatabaseMigrationTest {
                     db.version = migration.endVersion
                 }
 
-            assertEquals(7, db.version)
-                assertMigratedValues(db, startVersion)
+            assertEquals(8, db.version)
+            assertMigratedValues(db, startVersion)
+            assertEquals(0, scalarCount(db, "SELECT COUNT(*) FROM SyncOutboxEntity"))
             db.close()
 
             val room = Room.databaseBuilder(context, ArgusDatabase::class.java, name)
@@ -114,7 +115,8 @@ class ArgusDatabaseMigrationTest {
         ArgusDatabase.MIGRATION_3_4,
         ArgusDatabase.MIGRATION_4_5,
         ArgusDatabase.MIGRATION_5_6,
-        ArgusDatabase.MIGRATION_6_7
+        ArgusDatabase.MIGRATION_6_7,
+        ArgusDatabase.MIGRATION_7_8
     )
 
     private fun createVersionOneSchema(db: SupportSQLiteDatabase) {

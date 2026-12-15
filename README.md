@@ -27,7 +27,8 @@ Mindestens Android 8.0 (API 26) ist erforderlich.
 - `data/local`: Room-Entities und DAO für Pakete, Kontrollen, Antworten, Feststellungen,
   Abschnittsstatus und Medienmetadaten.
 - `ui`: Compose-Oberfläche, Navigation und ViewModel mit StateFlow.
-- `sync`: vorbereiteter WorkManager-Worker; die Fake-Synchronisation überträgt keine Daten.
+- `sync`: backendneutraler Synchronisationsvertrag, lokale Outbox und vorbereiteter
+  WorkManager-Worker. Die gebundene Fake-Implementierung überträgt keine Daten.
 - `app/src/main/assets/demo_package`: importierbares Beispielpaket mit vorausgefüllten Prüfergebnissen,
   Abweichungsdetails und synthetischen Anlagenfotos zum direkten Ausprobieren.
 - `app/src/main/assets/demo_working`: eigenständiges, bearbeitbares Demo-Paket mit zwei Abschnitten,
@@ -248,7 +249,16 @@ Vorhanden sind Paketimport, lokale Kontrolle, die unterstützten dynamischen Fel
 Abweichungsdetails, Zusatzfeststellungen, Abschnittsvalidierung und ein Kontrollabschluss.
 Die Paketformate des Prototyps sind durch das Demo-Paket und die Importtests dokumentiert.
 
-Noch nicht umgesetzt sind ein echtes Backend und eine tatsächliche Synchronisation. Abschnitts-,
+Beim Kontrollabschluss werden versiegelte Revision und eine stabile lokale Outbox-Operation
+atomar erzeugt. Der Worker kann eine solche Operation explizit verarbeiten, es gibt aber keine
+automatische Zeitplanung. Die Nutzlast ist ausschließlich das kanonische, versiegelte ARGUS-ZIP;
+Metadaten enthalten Versions-, Hash-, Größen- und Medienangaben, keine externen Servermeldungen.
+Versuche, typisierte Ablehnungs- und Konfliktergebnisse sowie Wiederholungszeitpunkte bleiben lokal.
+`accepted` setzt die Kontrolle auf synchronisiert; `not_configured` bleibt lokal ausstehend und wird
+nicht in einer Schleife wiederholt.
+
+Noch nicht umgesetzt sind Endpunkte, Zugangsdaten, Retrofit-Dienste, ein echtes Backend und eine
+tatsächliche Übertragung. Abschnitts-,
 Prüfpunkt- und Medienaktionen werden dagegen aus dem paketdefinierten Präsentationsvertrag ausgewertet.
 Andere Paketmedien als JPEG, PNG und WebP werden extern geöffnet;
 eine fachliche Bearbeitung von Paketmedien gibt es noch nicht. Der Mock markiert Kontrollen bewusst nicht als synchronisiert.

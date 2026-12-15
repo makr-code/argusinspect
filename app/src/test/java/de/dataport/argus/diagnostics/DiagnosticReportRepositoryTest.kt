@@ -55,7 +55,7 @@ class DiagnosticReportRepositoryTest {
         val report = createReport(emptyList())
         val device = entry(report, "diagnostics/device.json")
         assertTrue(device.contains("\"appVersion\":\"9.9-test\""))
-        assertTrue(device.contains("\"databaseSchema\":7"))
+        assertTrue(device, device.contains("\"databaseSchema\":8"))
         assertTrue(device.contains("\"androidApi\":36"))
         assertTrue(device.contains("\"abi\":\"x86_64\""))
         assertFalse(device.contains("serial", ignoreCase = true))
@@ -93,7 +93,7 @@ class DiagnosticReportRepositoryTest {
         DiagnosticReportRepository(
             temporary.newFolder(),
             FakeDiagnosticLogger(events),
-            ReportDeviceInfo("9.9-test", 7, 36, "x86_64"),
+            ReportDeviceInfo("9.9-test", 8, 36, "x86_64"),
             "2026-12-15T12:30:00Z"
         ).export(output)
         return output.toByteArray()

@@ -164,7 +164,7 @@ class DiagnosticReportRepository private constructor(
     companion object {
         internal const val EVENTS_ENTRY = "diagnostics/events.jsonl"
         internal const val DEVICE_ENTRY = "diagnostics/device.json"
-        internal const val DATABASE_SCHEMA = 7
+        internal const val DATABASE_SCHEMA = 8
         private val json = Json {
             encodeDefaults = true
             explicitNulls = true

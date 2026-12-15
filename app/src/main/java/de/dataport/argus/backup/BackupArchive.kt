@@ -14,7 +14,7 @@ import kotlinx.serialization.json.Json
 
 internal object BackupArchive {
     const val FORMAT_VERSION = 1
-    const val DATABASE_SCHEMA = 7
+    const val DATABASE_SCHEMA = 8
     const val DATABASE_ENTRY = "backup/argus.db"
     const val MANIFEST_ENTRY = "backup/manifest.json"
     const val MAX_TOTAL_BYTES = InspectionBackupSize
