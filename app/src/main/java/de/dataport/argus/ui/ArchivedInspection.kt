@@ -160,7 +160,12 @@ internal fun ArchivedInspectionScreen(
                                             enabled = false
                                         )
                                         Column {
-                                            Text(question.question, style = MaterialTheme.typography.titleMedium)
+                                            QuestionMarkdownContent(
+                                                question.question,
+                                                pkg.packagedMedia,
+                                                { selectedMedia = MediaAccessItem.Packaged(it) },
+                                                MaterialTheme.typography.titleMedium
+                                            )
                                             Text(
                                                 if (reviewField?.valueJson == "true") "Prüfpunkt bearbeitet"
                                                 else "Nicht als bearbeitet dokumentiert",
@@ -170,7 +175,12 @@ internal fun ArchivedInspectionScreen(
                                         }
                                     }
                                 } else {
-                                    Text(question.question, style = MaterialTheme.typography.titleMedium)
+                                    QuestionMarkdownContent(
+                                        question.question,
+                                        pkg.packagedMedia,
+                                        { selectedMedia = MediaAccessItem.Packaged(it) },
+                                        MaterialTheme.typography.titleMedium
+                                    )
                                 }
                                 if (fields.isEmpty()) Text("Keine Antwort dokumentiert")
                                 val visibleFields = (if (compact && !expanded) {

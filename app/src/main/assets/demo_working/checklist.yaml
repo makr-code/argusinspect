@@ -1,11 +1,17 @@
 checklist_id: argus_demo_working
-checklist_version: "1.2"
+checklist_version: "1.3"
 sections:
   - id: organisation
     title: Organisation
     questions:
       - id: contact
-        question: Ist eine verantwortliche Person vor Ort benannt?
+        question: |-
+          Ist eine **verantwortliche Person** vor Ort benannt?
+
+          - Name und *Vertretung* prüfen.
+          - Erreichbarkeit dokumentieren.
+
+          ![Anlagenübersicht](package://media/demo_overview.png)
         response_schema: assessment
         required: true
       - id: documents

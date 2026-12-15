@@ -10,6 +10,7 @@ import de.dataport.argus.domain.model.PackageAnswer
 import de.dataport.argus.domain.model.PackageMedia
 import de.dataport.argus.domain.model.Question
 import de.dataport.argus.domain.model.Section
+import de.dataport.argus.domain.model.questionMarkdownIssues
 import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -363,6 +364,12 @@ class PackageParser @Inject constructor(
                     "Die Mediendatei '${invalidMedia.archivePath}' liegt außerhalb des definierten Ablagepfads."
                 )
             }
+            val duplicateMedia = media.groupBy { it.archivePath }.entries.firstOrNull { it.value.size > 1 }
+            if (duplicateMedia != null) {
+                throw PackageImportException(
+                    "Der Medienpfad '${duplicateMedia.key}' ist im Paket mehrfach vorhanden."
+                )
+            }
             if (definition.required("checklist_id") != sql.metadata.getValue("checklist_id") ||
                 definition.required("checklist_version") != sql.metadata.getValue("checklist_version")
             ) {
@@ -435,6 +442,15 @@ class PackageParser @Inject constructor(
                         required = required
                     )
                 })
+            }
+            sections.flatMap { it.questions }.forEach { question ->
+                val issues = questionMarkdownIssues(question.question, media) +
+                    questionMarkdownIssues(question.authorityData, media)
+                if (issues.isNotEmpty()) {
+                    throw PackageImportException(
+                        "Ungültige Markdown-Darstellung bei Prüfpunkt '${question.id}': ${issues.joinToString(" ")}"
+                    )
+                }
             }
             val questions = sections.flatMap { it.questions }.map { it.id }.toSet()
             if (sql.answers.any { it.questionId !in questions }) {

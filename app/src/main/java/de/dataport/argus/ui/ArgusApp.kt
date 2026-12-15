@@ -88,6 +88,7 @@ import de.dataport.argus.domain.model.HistoricalNoticePlacement
 import de.dataport.argus.domain.model.InspectionSectionContext
 import de.dataport.argus.domain.model.InspectionValidation
 import de.dataport.argus.domain.model.MediaActionPresentation
+import de.dataport.argus.domain.model.PackageMedia
 import de.dataport.argus.domain.model.PresentationContainer
 import de.dataport.argus.domain.model.PresentationPriority
 import de.dataport.argus.domain.model.Question
@@ -608,6 +609,7 @@ fun ArgusApp(
                                                 questionPresentation,
                                                 activePackage.presentation.inspection.reviewFieldId,
                                                 responses, media.filter { it.questionId == q.id },
+                                                activePackage.packagedMedia,
                                                 warnings = sectionWarnings(
                                                     listOf(q), responses, media, activePackage.schemas
                                                 ),
@@ -619,6 +621,9 @@ fun ArgusApp(
                                                     (recordingVoice && voiceTarget?.inspectionId == activeInspection.inspectionId && voiceTarget?.questionId == q.id),
                                                 readOnly = readOnly,
                                                 onOpenMedia = { selectedAttachment = MediaAccessItem.Inspection(it) },
+                                                onOpenPackagedMedia = {
+                                                    selectedAttachment = MediaAccessItem.Packaged(it)
+                                                },
                                                 onSave = { field, value -> vm.saveResponseValue(section.id, q.id, field, value) },
                                                 onPhoto = { capture("jpg", MediaTarget(activeInspection.inspectionId, questionId = q.id)) },
                                                 onVideo = { capture("mp4", MediaTarget(activeInspection.inspectionId, questionId = q.id)) },
@@ -1247,12 +1252,14 @@ private fun QuestionCard(
     reviewFieldId: String?,
     responses: List<InspectionResponseEntity>,
     media: List<MediaAttachmentEntity>,
+    packagedMedia: List<PackageMedia>,
     warnings: List<String>,
     drafts: Map<String, AnswerDraft>,
     recording: Boolean,
     voiceEnabled: Boolean,
     readOnly: Boolean,
     onOpenMedia: (MediaAttachmentEntity) -> Unit,
+    onOpenPackagedMedia: (PackageMedia) -> Unit,
     onSave: (String, String) -> Unit,
     onPhoto: () -> Unit,
     onVideo: () -> Unit,
@@ -1313,11 +1320,21 @@ private fun QuestionCard(
                     ).semantics {
                         contentDescription = "Prüfpunkt bearbeitet: ${question.question}"
                     },
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Checkbox(checked = reviewed, onCheckedChange = null, enabled = !readOnly)
+                    Checkbox(
+                        checked = reviewed,
+                        onCheckedChange = null,
+                        enabled = !readOnly,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
                     Column(Modifier.weight(1f)) {
-                        Text(question.question, style = MaterialTheme.typography.titleMedium)
+                        QuestionMarkdownContent(
+                            question.question,
+                            packagedMedia,
+                            onOpenPackagedMedia,
+                            MaterialTheme.typography.titleMedium
+                        )
                         Text(
                             if (reviewed) "Prüfpunkt bearbeitet" else "Als bearbeitet markieren",
                             style = MaterialTheme.typography.labelMedium,
@@ -1327,7 +1344,12 @@ private fun QuestionCard(
                     }
                 }
             } else {
-                Text(question.question, style = MaterialTheme.typography.titleMedium)
+                QuestionMarkdownContent(
+                    question.question,
+                    packagedMedia,
+                    onOpenPackagedMedia,
+                    MaterialTheme.typography.titleMedium
+                )
             }
             if (presentation.badge == QuestionBadge.FOLLOW_UP) {
                 Text("Nachkontrolle", color = MaterialTheme.colorScheme.primary)

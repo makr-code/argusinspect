@@ -6,6 +6,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import de.dataport.argus.domain.model.PackageMedia
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
@@ -83,6 +84,53 @@ class PackageParserTest {
         assertEquals("test", result.packageId)
         assertEquals("q1", result.sections.single().questions.single().id)
         assertEquals("\"Erfüllt\"", result.packageAnswers.single().valueJson)
+    }
+
+    @Test
+    fun validatesMarkdownPackageImagesAgainstPackagedMedia() {
+        val definition = files.getValue("checklist_definition.yaml").replace(
+            "question: Frage?",
+            "question: 'Siehe ![Nachweis](package://media/photo.png)'"
+        )
+        val input = files + ("checklist_definition.yaml" to definition)
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(input)
+        }
+        val media = PackageMedia(
+            fileName = "photo.png",
+            mediaType = "image/png",
+            localPath = "",
+            archivePath = "media/photo.png",
+            checksum = ""
+        )
+        assertEquals(
+            "Siehe ![Nachweis](package://media/photo.png)",
+            parser.parse(input, listOf(media)).sections.single().questions.single().question
+        )
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(input, listOf(media.copy(
+                fileName = "photo.pdf",
+                mediaType = "application/pdf",
+                archivePath = "media/photo.png"
+            )))
+        }
+    }
+
+    @Test
+    fun rejectsUnsafeQuestionMarkup() {
+        val definition = files.getValue("checklist_definition.yaml")
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("checklist_definition.yaml" to definition.replace(
+                "question: Frage?",
+                "question: '<b>Frage?</b>'"
+            )))
+        }
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(files + ("checklist_definition.yaml" to definition.replace(
+                "question: Frage?",
+                "question: 'https://example.invalid'"
+            )))
+        }
     }
 
     @Test

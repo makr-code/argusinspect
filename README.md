@@ -47,8 +47,10 @@ Demo unverändert mit ihrem damaligen Status `open`; der 2026-Nachweis ist kein 
 2025-Akte.
 Die abgeschlossene Demo-Akte bleibt unverändert; für eine neue Kontrolle kann stattdessen das
 bearbeitbare Demo-Paket separat importiert werden. Bereits importierte Paketversionen werden nicht
-überschrieben. Die aktualisierte bearbeitbare Demo trägt Paket- und Checklistenfassung `1.2` und kann
+überschrieben. Die aktualisierte bearbeitbare Demo trägt Paket- und Checklistenfassung `1.3` und kann
 neben der bisherigen Fassung `1.0` importiert werden.
+Die aktuelle Fassung `1.3` demonstriert Fragetexte mit Absätzen, Fettdruck, Kursivschrift,
+einfachen Listen und einem eingebetteten Paketbild.
 
 Zugelassen sind JPEG, PNG, WebP, HEIC, MP4, MOV, M4A, MP3, WAV, OGG, PDF, TXT und CSV. Die YAML-Dateien
 können in beliebigen sicheren Unterordnern liegen. Nicht referenzierte Dateien müssen sich innerhalb
@@ -59,6 +61,14 @@ Doppelte YAML-Schlüssel und doppelte SQL-Antwortschlüssel werden abgewiesen.
 Dateiendung und Dateisignatur von Medien müssen zusammenpassen. Diese Prüfung ist kein Virenscanner
 und garantiert nicht, dass die Inhalte ungefährlich sind. Importierte Medien liegen im privaten
 App-Speicher; ZIP-Pfade werden niemals direkt in das Dateisystem übernommen.
+
+`Question.question` bleibt ein String und unterstützt ausschließlich ein begrenztes,
+HTML-freies Markdown-Subset: Absätze und Zeilenumbrüche, `**fett**`, `*kursiv*`, Listen mit
+`- ` sowie Bilder `![Alt](package://media/datei.png)`. Externe URLs und HTML sind nicht erlaubt.
+Jede Bildreferenz muss exakt einem Eintrag in `packagedMedia.archivePath` entsprechen; inline
+werden nur JPEG, PNG und WebP gezeigt. Fehlende oder nicht darstellbare Referenzen werden in
+der Oberfläche als Warnung ausgegeben und beim Paketimport abgewiesen. Bilddaten werden nur
+nach bestehender Pfad- und Prüfsummenvalidierung begrenzt dekodiert und bleiben im privaten Speicher.
 
 Die in `presentation.ui_definition` referenzierte YAML-Datei ist ein strikt typisierter
 Präsentationsvertrag. Sie steuert Abschnittslayouts, Container, sichtbare Zusammenfassungen,

@@ -42,8 +42,8 @@ class DemoPackagesTest {
     fun workingDemoDefinesReviewCheckboxesWithoutPrefilledAnswers() {
         val pkg = PackageParser().readZip(ByteArrayInputStream(archive("demo_working")))
         assertEquals("argus_demo_working", pkg.packageId)
-        assertEquals("1.2", pkg.packageVersion)
-        assertEquals("1.2", pkg.checklistVersion)
+        assertEquals("1.3", pkg.packageVersion)
+        assertEquals("1.3", pkg.checklistVersion)
         assertEquals("reviewed", pkg.presentation.inspection.reviewFieldId)
         assertEquals(2, pkg.sections.size)
         val questions = pkg.sections.flatMap { it.questions }.associateBy { it.id }
@@ -61,5 +61,13 @@ class DemoPackagesTest {
         assertEquals("checkbox_group", areas.type)
         assertEquals(5, areas.options.size)
         assertTrue(pkg.packageAnswers.isEmpty())
+        assertEquals(1, pkg.packagedMedia.size)
+        val overview = pkg.packagedMedia.single()
+        assertEquals("media/demo_overview.png", overview.archivePath)
+        assertEquals("image/png", overview.mediaType)
+        assertTrue(questions.getValue("contact").question.contains(
+            "![Anlagenübersicht](package://media/demo_overview.png)"
+        ))
+        assertEquals(6, pkg.presentationPlan().questions.size)
     }
 }

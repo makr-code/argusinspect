@@ -17,7 +17,6 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -84,7 +83,10 @@ class InspectionPackageWriterTest {
         assertEquals("", results.findings.single().createdBy)
         assertEquals(expected, results.responses.associate { (it.questionId to it.fieldId) to it.valueJson })
         assertEquals("in_bearbeitung", results.sectionProgress.single().status)
-        assertTrue(imported.packagedMedia.isEmpty())
+        assertEquals(
+            listOf("media/demo_overview.png"),
+            imported.packagedMedia.map { it.archivePath }
+        )
         assertEquals(hash, MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
             .joinToString("") { "%02x".format(it.toInt() and 0xff) })
     }
