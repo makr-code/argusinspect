@@ -420,9 +420,10 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             },
             dismissButton = { TextButton(onClick = { completionReview = null; vm.cancelCompletionReview() }) { Text("Zurück") } }
         ) }
+        AppNavigation(nav) {
         NavHost(navController = nav, startDestination = "home") {
             composable("home") {
-                Page("ARGUS") {
+                Page("ARGUS", showTitle = false) {
                     Text("Offline-/Online-Status: ${if (context.hasNetworkConnection()) "online" else "offline"}")
                     Text("Angemeldete Person: nicht eingerichtet")
                     Text("Nicht synchronisierte Kontrollen: ${inspections.count { it.syncStatus != "synced" }}")
@@ -751,6 +752,7 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
                     }
                 }
             }
+        }
         }
     }
 }

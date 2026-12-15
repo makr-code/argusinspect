@@ -1,0 +1,165 @@
+package de.dataport.argus.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.PermanentDrawerSheet
+import androidx.compose.material3.PermanentNavigationDrawer
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
+import androidx.navigation.compose.currentBackStackEntryAsState
+import kotlinx.coroutines.launch
+
+private data class AppDestination(val route: String, val label: String, val title: String)
+
+private val appDestinations = listOf(
+    AppDestination("home", "Start", "ARGUS"),
+    AppDestination("packages/working", "Neue Kontrolle", "Checklistenpakete"),
+    AppDestination("inspections/open", "Entwürfe", "Kontrollen"),
+    AppDestination("inspections/completed", "Abgeschlossene Kontrollen", "Kontrollen"),
+    AppDestination("packages/all", "Checklistenpakete", "Checklistenpakete"),
+    AppDestination("inspections/unsynced", "Synchronisationsstatus", "Kontrollen")
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AppNavigation(
+    navController: NavController,
+    content: @Composable () -> Unit
+) {
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val route = backStackEntry?.destination?.route
+    if (route == "inspection" || route == "complete") {
+        content()
+        return
+    }
+
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val effectiveRoute = when (route) {
+        "packages/{filter}" -> "packages/${backStackEntry?.arguments?.getString("filter")}"
+        "inspections/{filter}" -> "inspections/${backStackEntry?.arguments?.getString("filter")}"
+        else -> route
+    }
+    val destination = appDestinations.firstOrNull { effectiveRoute == it.route }
+    val title = when {
+        route == "archive" -> "Inspektionsakte"
+        route?.startsWith("packages/") == true -> "Checklistenpakete"
+        route?.startsWith("inspections/") == true -> "Kontrollen"
+        else -> destination?.title ?: "ARGUS"
+    }
+    val selectedRoute = destination?.route
+    val drawerContent: @Composable (() -> Unit) -> Unit = { close ->
+        Column(
+            Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)
+        ) {
+            Text(
+                "ARGUS",
+                modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
+                style = MaterialTheme.typography.titleLarge
+            )
+            HorizontalDivider()
+            appDestinations.forEach { item ->
+                NavigationDrawerItem(
+                    label = { Text(item.label) },
+                    selected = item.route == selectedRoute,
+                    onClick = {
+                        navController.navigate(item.route) {
+                            popUpTo("home") { inclusive = false }
+                            launchSingleTop = true
+                        }
+                        close()
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+    val body: @Composable (Boolean) -> Unit = { showMenu ->
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(title) },
+                    navigationIcon = {
+                        if (showMenu && backStackEntry != null) {
+                            IconButton(
+                                onClick = { scope.launch { drawerState.open() } },
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Hauptnavigation öffnen"
+                                }
+                            ) {
+                                NavigationMenuIcon()
+                            }
+                        }
+                    }
+                )
+            }
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) { content() }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth >= 840.dp) {
+            PermanentNavigationDrawer(
+                drawerContent = {
+                    PermanentDrawerSheet(Modifier.width(280.dp)) { drawerContent {} }
+                },
+                content = { body(false) }
+            )
+        } else {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                drawerContent = {
+                    ModalDrawerSheet { drawerContent { scope.launch { drawerState.close() } } }
+                },
+                content = { body(true) }
+            )
+        }
+    }
+}
+
+@Composable
+internal fun NavigationMenuIcon() {
+    val color = MaterialTheme.colorScheme.onSurface
+    Canvas(Modifier.size(24.dp)) {
+        val stroke = 2.dp.toPx()
+        listOf(6f, 12f, 18f).forEach { y ->
+            drawLine(
+                color,
+                Offset(3.dp.toPx(), y.dp.toPx()),
+                Offset(21.dp.toPx(), y.dp.toPx()),
+                stroke,
+                StrokeCap.Round
+            )
+        }
+    }
+}

@@ -1,6 +1,5 @@
 package de.dataport.argus.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -8,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -35,10 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -176,16 +172,7 @@ internal fun InspectionNavigation(
                                     onClick = { scope.launch { drawerState.open() } },
                                     modifier = Modifier.semantics { contentDescription = "Abschnittsnavigation öffnen" }
                                 ) {
-                                    val color = MaterialTheme.colorScheme.onSurface
-                                    Canvas(Modifier.size(24.dp)) {
-                                        val stroke = 2.dp.toPx()
-                                        listOf(6f, 12f, 18f).forEach { y ->
-                                            drawLine(
-                                                color, Offset(3.dp.toPx(), y.dp.toPx()),
-                                                Offset(21.dp.toPx(), y.dp.toPx()), stroke, StrokeCap.Round
-                                            )
-                                        }
-                                    }
+                                    NavigationMenuIcon()
                                 }
                             }
                         }
