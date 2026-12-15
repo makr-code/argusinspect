@@ -84,7 +84,7 @@ internal object BackupRestoreBootstrap {
                 schema = MARKER_SCHEMA,
                 operationId = operationId,
                 targets = targetState,
-                installing = false
+                phase = RestorePhase.PREPARED
             )
             val encoded = json.encodeToString(markerData).toByteArray(Charsets.UTF_8)
             check(encoded.size <= MAX_MARKER_BYTES) { "Restore marker is too large" }
@@ -126,13 +126,18 @@ internal object BackupRestoreBootstrap {
         if (!marker.exists()) return
         var markerData = readMarker(marker)
         val targets = restoreTargets(markerData.operationId, database, filesDir)
-        if (!markerData.installing) {
+        if (markerData.phase == RestorePhase.ROLLED_BACK) {
+            cleanupFailedOperation(targets)
+            Files.delete(marker.toPath())
+            return
+        }
+        if (markerData.phase == RestorePhase.PREPARED) {
             check(targets.filter { it.staged != null }.all { it.staged!!.exists() }) {
                 "Restore staging is incomplete"
             }
         }
-        if (!markerData.installing) {
-            markerData = markerData.copy(installing = true)
+        if (markerData.phase == RestorePhase.PREPARED) {
+            markerData = markerData.copy(phase = RestorePhase.INSTALLING)
             writeMarker(marker, markerData)
         }
         val byName = markerData.targets.associateBy(TargetState::name)
@@ -147,7 +152,11 @@ internal object BackupRestoreBootstrap {
             targets.filter { it.staged == null }.forEach { removeCompanion(it, installationComplete) }
         } catch (failure: Exception) {
             val rollbackFailure = rollback(targets)
-            if (rollbackFailure != null) failure.addSuppressed(rollbackFailure)
+            if (rollbackFailure != null) {
+                failure.addSuppressed(rollbackFailure)
+            } else {
+                writeMarker(marker, markerData.copy(phase = RestorePhase.ROLLED_BACK))
+            }
             throw failure
         }
 
@@ -227,6 +236,17 @@ internal object BackupRestoreBootstrap {
             }
         }
         return failure
+    }
+
+    private fun cleanupFailedOperation(targets: List<RestoreTarget>) {
+        targets.forEach {
+            check(remove(it.staged)) {
+                "Restore staging cannot be removed after rollback: ${it.name}"
+            }
+            check(remove(it.rollback)) {
+                "Restore rollback cannot be removed after rollback: ${it.name}"
+            }
+        }
     }
 
     private fun readMarker(marker: File): RestoreMarker {
@@ -401,8 +421,13 @@ internal object BackupRestoreBootstrap {
         val schema: Int,
         val operationId: String,
         val targets: List<TargetState>,
-        val installing: Boolean = false
-    )
+        val phase: RestorePhase = RestorePhase.PREPARED
+    ) {
+        val installing: Boolean get() = phase == RestorePhase.INSTALLING
+    }
+
+    @Serializable
+    private enum class RestorePhase { PREPARED, INSTALLING, ROLLED_BACK }
 
     @Serializable
     private data class TargetState(val name: String, val hadOriginal: Boolean)

@@ -116,6 +116,31 @@ class BackupRestoreBootstrapTest {
     }
 
     @Test
+    fun nextLaunchAfterRollbackCleansAbortedRestoreWithoutPublishingOriginals() {
+        val fixture = fixture(originals = setOf("database"), installing = true)
+        fixture.currentDatabase.writeText("old")
+        fixture.marker.writeText(
+            markerJson(
+                fixture.operationId,
+                setOf("database"),
+                installing = true
+            ).replace(
+                "\"phase\":\"INSTALLING\"",
+                "\"phase\":\"ROLLED_BACK\""
+            )
+        )
+
+        BackupRestoreBootstrap.applyPending(
+            fixture.files,
+            fixture.currentDatabase,
+            fixture.markerDir
+        )
+
+        assertEquals("old", fixture.currentDatabase.readText())
+        assertFalse(fixture.marker.exists())
+    }
+
+    @Test
     fun prepareCopiesAndFlushesOnlyBesideManagedDestinations() {
         val fixture = fixture(createMarker = false)
         val extractedRoot = temporary.newFolder("extracted-${UUID.randomUUID()}")
@@ -179,7 +204,8 @@ class BackupRestoreBootstrapTest {
         val states = TARGETS.joinToString(",") {
             """{"name":"$it","hadOriginal":${it in originals}}"""
         }
-        return """{"schema":1,"operationId":"$operationId","targets":[$states],"installing":$installing}"""
+        val phase = if (installing) "INSTALLING" else "PREPARED"
+        return """{"schema":1,"operationId":"$operationId","targets":[$states],"phase":"$phase"}"""
     }
 
     private data class Fixture(
