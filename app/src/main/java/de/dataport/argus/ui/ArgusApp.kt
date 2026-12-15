@@ -149,6 +149,8 @@ fun ArgusApp(
     val summaryDraft by vm.summaryDraft.collectAsState()
     val summaryBusy by vm.summaryBusy.collectAsState()
     val dashboard by vm.dashboard.collectAsState()
+    val diagnosticEvents by vm.diagnosticEvents.collectAsState()
+    val diagnosticsBusy by vm.diagnosticsBusy.collectAsState()
     val networkObserver = remember(context) { NetworkStatusObserver(context) }
     val networkStatus by networkObserver.status.collectAsStateWithLifecycle(NetworkStatus.OFFLINE)
     var pendingPackage by remember { mutableStateOf<ChecklistPackage?>(null) }
@@ -286,6 +288,11 @@ fun ArgusApp(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         if (uri != null) vm.exportInspection(uri)
+    }
+    val diagnosticExportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) vm.exportDiagnostics(uri)
     }
     val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val target = permissionInspectionTarget?.let {
@@ -623,6 +630,18 @@ fun ArgusApp(
                         onDiscard = vm::discardPendingMedia,
                         onReconcile = vm::reconcilePendingMedia,
                         onBack = { nav.popBackStack() }
+                    )
+                }
+            }
+            composable("diagnostics") {
+                LaunchedEffect(Unit) { vm.refreshDiagnostics() }
+                Page("Diagnose", showTitle = false) {
+                    DiagnosticsScreen(
+                        events = diagnosticEvents,
+                        busy = diagnosticsBusy,
+                        onRefresh = vm::refreshDiagnostics,
+                        onClear = vm::clearDiagnostics,
+                        onExport = { diagnosticExportPicker.launch("argus-diagnostics.zip") }
                     )
                 }
             }

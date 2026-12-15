@@ -21,6 +21,10 @@ import de.dataport.argus.data.local.SectionProgressEntity
 import de.dataport.argus.data.repository.ArgusRepository
 import de.dataport.argus.data.repository.InspectionExportRepository
 import de.dataport.argus.data.repository.MediaRepository
+import de.dataport.argus.diagnostics.DiagnosticLogger
+import de.dataport.argus.diagnostics.DiagnosticEvent
+import de.dataport.argus.diagnostics.DiagnosticOperation
+import de.dataport.argus.diagnostics.DiagnosticReportRepository
 import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.FollowUpKind
 import de.dataport.argus.domain.model.FollowUpStatus
@@ -82,7 +86,9 @@ class ArgusViewModel @Inject constructor(
     private val dao: ArgusDao,
     private val mediaRepository: MediaRepository,
     private val exportRepository: InspectionExportRepository,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val diagnosticLogger: DiagnosticLogger,
+    private val diagnosticReportRepository: DiagnosticReportRepository
 ) : AndroidViewModel(app) {
     val packages = repository.packages.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val inspections = repository.inspections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -117,6 +123,10 @@ class ArgusViewModel @Inject constructor(
     val summaryBusy = mutableSummaryBusy.asStateFlow()
     private var selectionGeneration = 0
     private var pendingCompletionId: String? = null
+    private val mutableDiagnosticEvents = MutableStateFlow<List<DiagnosticEvent>>(emptyList())
+    val diagnosticEvents = mutableDiagnosticEvents.asStateFlow()
+    private val mutableDiagnosticsBusy = MutableStateFlow(false)
+    val diagnosticsBusy = mutableDiagnosticsBusy.asStateFlow()
 
     init {
         selectedId.value?.let { loadSelection(it) }
@@ -319,8 +329,10 @@ class ArgusViewModel @Inject constructor(
                     UUID.randomUUID().toString(), id, sectionId, "", questionId, fieldId,
                     effectiveValue, now, now
                 )
-                dao.saveAnswerDraft(journalEntry)
-                dao.commitAnswerDraft(journalEntry, response)
+                diagnosticLogger.track(DiagnosticOperation.ANSWER_SAVE) {
+                    dao.saveAnswerDraft(journalEntry)
+                    dao.commitAnswerDraft(journalEntry, response)
+                }
                 mutableAnswerDrafts.value =
                     mutableAnswerDrafts.value.finishAnswerSave(key, appliedRevision, true)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -339,20 +351,22 @@ class ArgusViewModel @Inject constructor(
         )
         try {
             val now = Instant.now().toString()
-            dao.commitAnswerDraft(
-                journalEntry,
-                InspectionResponseEntity(
-                    UUID.randomUUID().toString(),
-                    journalEntry.inspectionId,
-                    journalEntry.sectionId,
-                    "",
-                    journalEntry.questionId,
-                    journalEntry.fieldId,
-                    journalEntry.valueJson,
-                    now,
-                    now
+            diagnosticLogger.track(DiagnosticOperation.ANSWER_SAVE) {
+                dao.commitAnswerDraft(
+                    journalEntry,
+                    InspectionResponseEntity(
+                        UUID.randomUUID().toString(),
+                        journalEntry.inspectionId,
+                        journalEntry.sectionId,
+                        "",
+                        journalEntry.questionId,
+                        journalEntry.fieldId,
+                        journalEntry.valueJson,
+                        now,
+                        now
+                    )
                 )
-            )
+            }
             mutableAnswerDrafts.value =
                 mutableAnswerDrafts.value.finishAnswerSave(key, journalEntry.revision, true)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -578,13 +592,15 @@ class ArgusViewModel @Inject constructor(
                 "Die Aufnahme gehört nicht zur ausgewählten Kontrolle."
             }
             checkMediaRegistrationAllowed(target)
-            dao.retargetInspectionMedia(
-                attachment.mediaId,
-                target.inspectionId,
-                target.questionId,
-                target.findingId,
-                Instant.now().toString()
-            )
+            diagnosticLogger.track(DiagnosticOperation.MEDIA_RETARGET) {
+                dao.retargetInspectionMedia(
+                    attachment.mediaId,
+                    target.inspectionId,
+                    target.questionId,
+                    target.findingId,
+                    Instant.now().toString()
+                )
+            }
             if (selectedId.value == inspectionId && selectionGeneration == generation) {
                 mutableMessage.value = "Medienzuordnung geändert. Die Datei wurde nicht verändert."
             }
@@ -662,7 +678,11 @@ class ArgusViewModel @Inject constructor(
                 check(!mutableAnswerDrafts.value.hasUnsavedAnswers(id)) {
                     "Eingaben werden noch gespeichert oder konnten nicht gespeichert werden. Bitte warten oder erneut speichern."
                 }
-                dao.completeInspection(id, draft.assessment, draft.followUp, Instant.now().toString(), review)
+                diagnosticLogger.track(DiagnosticOperation.INSPECTION_COMPLETION) {
+                    dao.completeInspection(
+                        id, draft.assessment, draft.followUp, Instant.now().toString(), review
+                    )
+                }
             } finally {
                 cancelCompletionReview()
             }
@@ -706,6 +726,61 @@ class ArgusViewModel @Inject constructor(
                 }
             }
             mutableMessage.value = "Kontrolldaten wurden als ZIP exportiert."
+        }
+    }
+
+    fun refreshDiagnostics() = diagnosticsAction {
+        mutableDiagnosticEvents.value = diagnosticLogger.snapshot()
+    }
+
+    fun clearDiagnostics() = diagnosticsAction {
+        check(diagnosticLogger.clear()) { "Diagnoseereignisse konnten nicht gelöscht werden." }
+        mutableDiagnosticEvents.value = emptyList()
+        mutableMessage.value = "Diagnoseereignisse wurden gelöscht."
+    }
+
+    fun exportDiagnostics(uri: Uri) = diagnosticsAction {
+        val resolver = getApplication<Application>().contentResolver
+        withContext(Dispatchers.IO) {
+            val staged = diagnosticReportRepository.createStagedReport()
+            try {
+                val output = resolver.openOutputStream(uri, "wt")
+                    ?: error("Die Diagnose-Datei kann nicht geöffnet werden.")
+                output.use { target ->
+                    staged.inputStream().use { input ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            target.write(buffer, 0, count)
+                        }
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error("Der Diagnosebericht konnte nicht geschrieben werden. Die Zieldatei kann unvollständig sein.")
+            } finally {
+                staged.delete()
+            }
+        }
+        mutableMessage.value = "Diagnosebericht wurde als ZIP exportiert."
+    }
+
+    private fun diagnosticsAction(block: suspend () -> Unit) {
+        if (mutableDiagnosticsBusy.value) return
+        mutableDiagnosticsBusy.value = true
+        viewModelScope.launch {
+            try {
+                actionMutex.withLock { block() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableMessage.value = e.message ?: "Die Diagnoseaktion ist fehlgeschlagen."
+            } finally {
+                mutableDiagnosticsBusy.value = false
+            }
         }
     }
 

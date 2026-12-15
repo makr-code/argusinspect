@@ -8,6 +8,8 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import de.dataport.argus.data.local.ArgusDatabase
+import de.dataport.argus.diagnostics.DiagnosticLogger
+import de.dataport.argus.diagnostics.LocalDiagnosticLogger
 import javax.inject.Singleton
 
 @Module
@@ -29,4 +31,8 @@ object AppModule {
 
     @Provides
     fun dao(database: ArgusDatabase) = database.dao()
+
+    @Provides
+    @Singleton
+    fun diagnosticLogger(logger: LocalDiagnosticLogger): DiagnosticLogger = logger
 }

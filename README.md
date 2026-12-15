@@ -190,6 +190,13 @@ Abgleich bereinigt.
 
 ## Stand und Einschränkungen
 
+Die App speichert begrenzte lokale Betriebsdiagnosen für ausgewählte Import-, Speicher-, Medien-,
+Abschluss- und Exportvorgänge. Unter „Verwaltung → Diagnose“ können diese eingesehen, gelöscht oder
+ausdrücklich als ZIP exportiert werden. Der Bericht enthält ausschließlich betriebliche Metadaten,
+keine Antworten, Nutzer-, Kontroll- oder Paket-IDs, Medieninhalte oder Dateipfade. Er umfasst nur
+allgemeine Versions-, Datenbankschema-, Android-API- und ABI-Angaben. Der Export erfolgt nur nach
+bewusster Auswahl eines Ziels durch die nutzende Person.
+
 Vorhanden sind Paketimport, lokale Kontrolle, die unterstützten dynamischen Feldtypen,
 Abweichungsdetails, Zusatzfeststellungen, Abschnittsvalidierung und ein Kontrollabschluss.
 Die Paketformate des Prototyps sind durch das Demo-Paket und die Importtests dokumentiert.

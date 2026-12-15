@@ -65,6 +65,17 @@ class MainActivityAccessibilityTest {
     }
 
     @Test
+    fun diagnosticsAreAccessibleFromAdministrationNavigation() {
+        compose.waitUntilNodeExists("dashboard")
+        compose.onNodeWithTag("main-navigation-open").performClick()
+        compose.onNodeWithTag("navigation:diagnostics").performClick()
+        compose.waitUntilNodeExists("diagnostics-screen")
+        compose.onNodeWithTag("diagnostics-export")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+    }
+
+    @Test
     fun localDemoCanBeStartedAnsweredAndCompleted() {
         compose.waitUntilNodeExists("dashboard")
         compose.onNodeWithTag("new-inspection-action").performClick()

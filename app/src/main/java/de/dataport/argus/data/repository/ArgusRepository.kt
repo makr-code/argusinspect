@@ -9,6 +9,9 @@ import de.dataport.argus.data.local.ChecklistDefinitionEntity
 import de.dataport.argus.data.local.ChecklistPackageEntity
 import de.dataport.argus.data.local.PackageMetadataEntity
 import de.dataport.argus.data.parser.PackageParser
+import de.dataport.argus.diagnostics.DiagnosticDetailValue
+import de.dataport.argus.diagnostics.DiagnosticLogger
+import de.dataport.argus.diagnostics.DiagnosticOperation
 import de.dataport.argus.domain.model.ChecklistPackage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -31,40 +34,57 @@ import kotlinx.serialization.json.Json
 class ArgusRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dao: ArgusDao,
-    private val parser: PackageParser
+    private val parser: PackageParser,
+    private val diagnosticLogger: DiagnosticLogger
 ) {
     private val importMutex = Mutex()
     val packages = dao.packages()
     val inspections = dao.inspections()
 
-    suspend fun importZip(uri: Uri) = withContext(Dispatchers.IO) {
-        val input = context.contentResolver.openInputStream(uri)
-            ?: error("Die Datei kann nicht geöffnet werden.")
-        val stagedArchive = File(context.cacheDir, "package-import-${UUID.randomUUID()}.zip")
-        try {
-            input.use { source ->
-                stagedArchive.outputStream().use { copySourceArchive(source, it) }
+    suspend fun importZip(uri: Uri): Unit = diagnosticLogger.track(
+        DiagnosticOperation.PACKAGE_IMPORT,
+        listOf(
+            DiagnosticDetailValue.sourceFile(),
+            DiagnosticDetailValue.packageFormatArgusZip()
+        )
+    ) {
+        withContext(Dispatchers.IO) {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: error("Die Datei kann nicht geöffnet werden.")
+            val stagedArchive = File(context.cacheDir, "package-import-${UUID.randomUUID()}.zip")
+            try {
+                input.use { source ->
+                    stagedArchive.outputStream().use { copySourceArchive(source, it) }
+                }
+                currentCoroutineContext().ensureActive()
+                importArchive(stagedArchive)
+            } finally {
+                stagedArchive.delete()
             }
-            currentCoroutineContext().ensureActive()
-            importArchive(stagedArchive)
-        } finally {
-            stagedArchive.delete()
         }
     }
 
-    suspend fun importDemo(working: Boolean = false) = withContext(Dispatchers.IO) {
-        val stagedArchive = File(context.cacheDir, "demo-package-${UUID.randomUUID()}.zip")
-        try {
-            val bytes = ByteArrayOutputStream().use { archive ->
-                ZipOutputStream(archive).use { zip ->
-                    addAssetTree(zip, if (working) "demo_working" else "demo_package", "")
+    suspend fun importDemo(working: Boolean = false): Unit = diagnosticLogger.track(
+        DiagnosticOperation.PACKAGE_IMPORT,
+        listOf(
+            DiagnosticDetailValue.sourceDemo(),
+            DiagnosticDetailValue.packageFormatArgusZip()
+        )
+    ) {
+        withContext(Dispatchers.IO) {
+            val stagedArchive = File(context.cacheDir, "demo-package-${UUID.randomUUID()}.zip")
+            try {
+                val bytes = ByteArrayOutputStream().use { archive ->
+                    ZipOutputStream(archive).use { zip ->
+                        addAssetTree(zip, if (working) "demo_working" else "demo_package", "")
+                    }
+                    archive.toByteArray()
                 }
-                archive.toByteArray()
+                stagedArchive.writeBytes(bytes)
+                importArchive(stagedArchive)
+            } finally {
+                stagedArchive.delete()
             }
-            stagedArchive.writeBytes(bytes)
-            importArchive(stagedArchive)
-        } finally {
-            stagedArchive.delete()
         }
     }
 

@@ -8,6 +8,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import de.dataport.argus.data.local.ArgusDao
 import de.dataport.argus.data.local.MediaAttachmentEntity
 import de.dataport.argus.data.local.PendingMediaEntity
+import de.dataport.argus.diagnostics.DiagnosticDetailValue
+import de.dataport.argus.diagnostics.DiagnosticLogger
+import de.dataport.argus.diagnostics.DiagnosticMediaKind
+import de.dataport.argus.diagnostics.DiagnosticOperation
 import java.io.File
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -31,7 +35,8 @@ internal data class VerifiedMediaFile(val checksum: String)
 
 class MediaRepository @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val dao: ArgusDao
+    private val dao: ArgusDao,
+    private val diagnosticLogger: DiagnosticLogger
 ) {
     suspend fun createPendingCapture(
         inspectionId: String,
@@ -51,11 +56,14 @@ class MediaRepository @Inject constructor(
         findingId: String?,
         capturedBy: String,
         deviceId: String
-    ): Pair<File, Uri> {
+    ): Pair<File, Uri> = diagnosticLogger.track(
+        DiagnosticOperation.MEDIA_CAPTURE,
+        listOf(DiagnosticDetailValue.mediaKind(diagnosticMediaKind(extension)))
+    ) {
         val format = extension.lowercase()
         requireCaptureExtension(format)
         dao.validateMediaTarget(inspectionId, questionId, findingId)
-        return withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             val directory = mediaDirectory(inspectionId, create = true)
             val file = File(directory, "${UUID.randomUUID()}.$format")
             check(file.createNewFile()) { "Die Aufnahmedatei kann nicht erstellt werden." }
@@ -96,48 +104,66 @@ class MediaRepository @Inject constructor(
         findingId: String?,
         capturedBy: String,
         deviceId: String
-    ) = withContext(Dispatchers.IO) {
-        val displayName = context.contentResolver.query(
-            uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
-        )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "Anlage"
-        val extension = displayName.substringAfterLast('.', "").lowercase()
-        allowedMediaTypes[extension] ?: error("Dieses Dateiformat ist nicht zugelassen.")
-        dao.validateMediaTarget(inspectionId, questionId, findingId)
-        val directory = mediaDirectory(inspectionId, create = true)
-        val file = File(directory, "${UUID.randomUUID()}.$extension")
-        var persisted = false
-        try {
-            val input = context.contentResolver.openInputStream(uri)
-                ?: error("Die Datei kann nicht gelesen werden.")
-            var size = 0L
-            input.use { stream ->
-                file.outputStream().use { output ->
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = stream.read(buffer)
-                        if (read == -1) break
-                        if (read == 0) error("Die Datei kann nicht gelesen werden.")
-                        size += read
-                        if (size > MAX_FILE_SIZE) error("Die Datei ist größer als 50 MB.")
-                        output.write(buffer, 0, read)
+    ) {
+        val extension = try {
+            withContext(Dispatchers.IO) {
+                val displayName = context.contentResolver.query(
+                    uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+                )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "Anlage"
+                displayName.substringAfterLast('.', "").lowercase()
+            }
+        } catch (failure: Throwable) {
+            return diagnosticLogger.track(
+                DiagnosticOperation.MEDIA_IMPORT,
+                listOf(DiagnosticDetailValue.mediaKind(DiagnosticMediaKind.OTHER))
+            ) {
+                throw failure
+            }
+        }
+        diagnosticLogger.track(
+            DiagnosticOperation.MEDIA_IMPORT,
+            listOf(DiagnosticDetailValue.mediaKind(diagnosticMediaKind(extension)))
+        ) {
+            withContext(Dispatchers.IO) {
+                allowedMediaTypes[extension] ?: error("Dieses Dateiformat ist nicht zugelassen.")
+                dao.validateMediaTarget(inspectionId, questionId, findingId)
+                val directory = mediaDirectory(inspectionId, create = true)
+                val file = File(directory, "${UUID.randomUUID()}.$extension")
+                var persisted = false
+                try {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: error("Die Datei kann nicht gelesen werden.")
+                    var size = 0L
+                    input.use { stream ->
+                        file.outputStream().use { output ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = stream.read(buffer)
+                                if (read == -1) break
+                                if (read == 0) error("Die Datei kann nicht gelesen werden.")
+                                size += read
+                                if (size > MAX_FILE_SIZE) error("Die Datei ist größer als 50 MB.")
+                                output.write(buffer, 0, read)
+                            }
+                        }
                     }
+                    val verificationContext = currentCoroutineContext()
+                    val verified = verifyMediaFile(file, extension) {
+                        verificationContext.ensureActive()
+                    }
+                    currentCoroutineContext().ensureActive()
+                    withContext(NonCancellable) {
+                        persist(
+                            inspectionId, file, allowedMediaTypes.getValue(extension),
+                            questionId, findingId, capturedBy, deviceId, verified.checksum
+                        )
+                        persisted = true
+                    }
+                } finally {
+                    if (!persisted) file.delete()
                 }
             }
-            val verificationContext = currentCoroutineContext()
-            val verified = verifyMediaFile(file, extension) {
-                verificationContext.ensureActive()
-            }
-            currentCoroutineContext().ensureActive()
-            withContext(NonCancellable) {
-                persist(
-                    inspectionId, file, allowedMediaTypes.getValue(extension),
-                    questionId, findingId, capturedBy, deviceId, verified.checksum
-                )
-                persisted = true
-            }
-        } finally {
-            if (!persisted) file.delete()
         }
     }
 
@@ -175,61 +201,67 @@ class MediaRepository @Inject constructor(
         capturedBy: String,
         deviceId: String,
         requiredPendingId: String?
-    ) = withContext(Dispatchers.IO) {
-        val format = extension.lowercase()
-        val mime = allowedMediaTypes[format] ?: error("Dieses Aufnahmeformat ist nicht zugelassen.")
-        val canonicalFile = requireInspectionMediaFile(inspectionId, file)
-        dao.validateMediaTarget(inspectionId, questionId, findingId)
-        val existing = dao.getPendingMediaByPath(canonicalFile.absolutePath)
-        if (requiredPendingId != null) {
-            check(existing?.pendingId == requiredPendingId) {
-                "Die Aufnahme wurde bereits zugeordnet oder ist nicht mehr wiederherstellbar."
-            }
-        }
-        val pending = pendingFor(
-            pendingId = existing?.pendingId ?: UUID.randomUUID().toString(),
-            inspectionId = inspectionId,
-            file = canonicalFile,
-            extension = format,
-            questionId = questionId,
-            findingId = findingId,
-            capturedBy = capturedBy,
-            deviceId = deviceId,
-            capturedAt = existing?.capturedAt ?: Instant.now().toString()
-        )
-        dao.upsertPendingMedia(pending)
-        try {
-            val verificationContext = currentCoroutineContext()
-            val verified = verifyMediaFile(canonicalFile, format) {
-                verificationContext.ensureActive()
-            }
-            val attachment = MediaAttachmentEntity(
-                UUID.randomUUID().toString(), inspectionId, questionId, findingId, mime,
-                canonicalFile.name, canonicalFile.absolutePath, null, pending.capturedAt,
-                capturedBy, deviceId, verified.checksum, "pending"
-            )
-            currentCoroutineContext().ensureActive()
-            withContext(NonCancellable) {
-                dao.promotePendingMedia(pending.pendingId, attachment)
-            }
-        } catch (failure: Throwable) {
-            withContext(NonCancellable) {
-                runCatching {
-                    dao.updatePendingMediaFailure(
-                        pending.pendingId,
-                        failure.message ?: "Die Aufnahme konnte nicht gespeichert werden.",
-                        "failed"
-                    )
+    ) = diagnosticLogger.track(
+        DiagnosticOperation.MEDIA_CAPTURE,
+        listOf(DiagnosticDetailValue.mediaKind(diagnosticMediaKind(extension)))
+    ) {
+        withContext(Dispatchers.IO) {
+            val format = extension.lowercase()
+            val mime = allowedMediaTypes[format] ?: error("Dieses Aufnahmeformat ist nicht zugelassen.")
+            val canonicalFile = requireInspectionMediaFile(inspectionId, file)
+            dao.validateMediaTarget(inspectionId, questionId, findingId)
+            val existing = dao.getPendingMediaByPath(canonicalFile.absolutePath)
+            if (requiredPendingId != null) {
+                check(existing?.pendingId == requiredPendingId) {
+                    "Die Aufnahme wurde bereits zugeordnet oder ist nicht mehr wiederherstellbar."
                 }
             }
-            throw failure
+            val pending = pendingFor(
+                pendingId = existing?.pendingId ?: UUID.randomUUID().toString(),
+                inspectionId = inspectionId,
+                file = canonicalFile,
+                extension = format,
+                questionId = questionId,
+                findingId = findingId,
+                capturedBy = capturedBy,
+                deviceId = deviceId,
+                capturedAt = existing?.capturedAt ?: Instant.now().toString()
+            )
+            dao.upsertPendingMedia(pending)
+            try {
+                val verificationContext = currentCoroutineContext()
+                val verified = verifyMediaFile(canonicalFile, format) {
+                    verificationContext.ensureActive()
+                }
+                val attachment = MediaAttachmentEntity(
+                    UUID.randomUUID().toString(), inspectionId, questionId, findingId, mime,
+                    canonicalFile.name, canonicalFile.absolutePath, null, pending.capturedAt,
+                    capturedBy, deviceId, verified.checksum, "pending"
+                )
+                currentCoroutineContext().ensureActive()
+                withContext(NonCancellable) {
+                    dao.promotePendingMedia(pending.pendingId, attachment)
+                }
+            } catch (failure: Throwable) {
+                withContext(NonCancellable) {
+                    runCatching {
+                        dao.updatePendingMediaFailure(
+                            pending.pendingId,
+                            failure.message ?: "Die Aufnahme konnte nicht gespeichert werden.",
+                            "failed"
+                        )
+                    }
+                }
+                throw failure
+            }
         }
     }
 
     suspend fun reconcilePendingMedia(
         capturedBy: String = "",
         deviceId: String = ""
-    ) = withContext(Dispatchers.IO) {
+    ) = diagnosticLogger.track(DiagnosticOperation.MEDIA_RECOVERY) {
+        withContext(Dispatchers.IO) {
         val root = mediaRoot(create = false)
         val pending = dao.getPendingMedia()
         val attachedPaths = dao.getAllMedia().mapNotNull(::canonicalAttachmentPath).toSet()
@@ -292,6 +324,7 @@ class MediaRepository @Inject constructor(
             dao.upsertPendingMedia(value)
             representedPaths += file.absolutePath
             verifyForReconciliation(value, file)
+        }
         }
     }
 
@@ -430,6 +463,15 @@ class MediaRepository @Inject constructor(
         private const val MAX_FILE_SIZE = 50L * 1024 * 1024
     }
 }
+
+internal fun diagnosticMediaKind(extension: String): DiagnosticMediaKind =
+    when (allowedMediaTypes[extension.lowercase()]?.substringBefore('/')) {
+        "image" -> DiagnosticMediaKind.IMAGE
+        "video" -> DiagnosticMediaKind.VIDEO
+        "audio" -> DiagnosticMediaKind.AUDIO
+        "application", "text" -> DiagnosticMediaKind.DOCUMENT
+        else -> DiagnosticMediaKind.OTHER
+    }
 
 internal fun verifyMediaFile(
     file: File,

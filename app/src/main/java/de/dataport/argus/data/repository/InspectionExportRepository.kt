@@ -10,6 +10,9 @@ import de.dataport.argus.data.local.InspectionEntity
 import de.dataport.argus.data.local.InspectionResponseEntity
 import de.dataport.argus.data.local.MediaAttachmentEntity
 import de.dataport.argus.data.local.SectionProgressEntity
+import de.dataport.argus.diagnostics.DiagnosticDetailValue
+import de.dataport.argus.diagnostics.DiagnosticLogger
+import de.dataport.argus.diagnostics.DiagnosticOperation
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -44,7 +47,8 @@ import kotlinx.coroutines.withContext
 class InspectionExportRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dao: ArgusDao,
-    private val packageWriter: InspectionPackageWriter
+    private val packageWriter: InspectionPackageWriter,
+    private val diagnosticLogger: DiagnosticLogger
 ) {
     suspend fun exportInspection(inspectionId: String, output: OutputStream): Unit =
         withContext(Dispatchers.IO) {
@@ -68,9 +72,14 @@ class InspectionExportRepository @Inject constructor(
                 progress.all { it.inspectionId == inspectionId } &&
                 followUps.all { it.inspectionId == inspectionId } &&
                 attachments.all { it.inspectionId == inspectionId }) { "Mismatched inspection data" }
-            packageWriter.write(
-                inspection, pkg, responses, findings, progress, attachments, output, followUps
-            )
+            diagnosticLogger.track(
+                DiagnosticOperation.INSPECTION_EXPORT,
+                listOf(DiagnosticDetailValue.packageFormatArgusZip())
+            ) {
+                packageWriter.write(
+                    inspection, pkg, responses, findings, progress, attachments, output, followUps
+                )
+            }
         }
 
     private fun openMedia(path: String, inspectionId: String): InputStream {
