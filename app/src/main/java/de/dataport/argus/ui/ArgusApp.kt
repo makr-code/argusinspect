@@ -9,6 +9,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Process
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -133,6 +134,7 @@ private data class InspectionMetadataRequest(
     val initialData: InspectionStartData,
     val expectedLastModifiedAt: String
 )
+private data class RestoreRequest(val uri: Uri, val password: CharArray)
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -165,6 +167,8 @@ fun ArgusApp(
     val dashboard by vm.dashboard.collectAsState()
     val diagnosticEvents by vm.diagnosticEvents.collectAsState()
     val diagnosticsBusy by vm.diagnosticsBusy.collectAsState()
+    val backupBusy by vm.backupBusy.collectAsState()
+    val restoreReady by vm.restoreReady.collectAsState()
     val networkObserver = remember(context) { NetworkStatusObserver(context) }
     val networkStatus by networkObserver.status.collectAsStateWithLifecycle(NetworkStatus.OFFLINE)
     var pendingPackage by remember { mutableStateOf<ChecklistPackage?>(null) }
@@ -198,6 +202,20 @@ fun ArgusApp(
     var protectedExportDialog by remember { mutableStateOf(false) }
     var pendingProtectedPassword by remember { mutableStateOf<CharArray?>(null) }
     var encryptedImportUri by remember { mutableStateOf<Uri?>(null) }
+    var backupExportDialog by remember { mutableStateOf(false) }
+    var pendingBackupPassword by remember { mutableStateOf<CharArray?>(null) }
+    var restorePasswordUri by remember { mutableStateOf<Uri?>(null) }
+    var restoreRequest by remember { mutableStateOf<RestoreRequest?>(null) }
+    val pendingProtectedPasswordState = rememberUpdatedState(pendingProtectedPassword)
+    val pendingBackupPasswordState = rememberUpdatedState(pendingBackupPassword)
+    val restoreRequestState = rememberUpdatedState(restoreRequest)
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingProtectedPasswordState.value?.fill(0.toChar())
+            pendingBackupPasswordState.value?.fill(0.toChar())
+            restoreRequestState.value?.password?.fill(0.toChar())
+        }
+    }
     var requestedInspectionId by rememberSaveable { mutableStateOf<String?>(null) }
     var inspectionBeforeStart by rememberSaveable { mutableStateOf<String?>(null) }
     var waitingForStartedInspection by rememberSaveable { mutableStateOf(false) }
@@ -324,6 +342,17 @@ fun ArgusApp(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         if (uri != null) vm.exportDiagnostics(uri)
+    }
+    val backupExportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val password = pendingBackupPassword
+        pendingBackupPassword = null
+        if (uri != null && password != null) vm.createBackup(uri, password)
+        else password?.fill(0.toChar())
+    }
+    val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) restorePasswordUri = uri
     }
     fun currentPermissionTarget(): MediaTarget? = permissionInspectionTarget?.let {
         MediaTarget(it, permissionQuestionTarget, permissionFindingTarget)
@@ -594,6 +623,77 @@ fun ArgusApp(
             title = { Text("Hinweis") }, text = { Text(message.orEmpty()) },
             confirmButton = { TextButton(onClick = vm::clearMessage) { Text("OK") } }
         )
+        if (backupExportDialog) {
+            PasswordDialog(
+                title = "ARGUS-Sicherung erstellen",
+                confirmationRequired = true,
+                explanation = "Alle Kontrollen, Pakete und Medien werden geschützt exportiert. Verwenden Sie mindestens 12 Zeichen; das Passwort kann nicht wiederhergestellt werden.",
+                confirmLabel = "Weiter",
+                onDismiss = { backupExportDialog = false },
+                onConfirm = { password ->
+                    pendingBackupPassword = password
+                    backupExportDialog = false
+                    runCatching { backupExportPicker.launch("argus-sicherung.argusbackup") }
+                        .onFailure {
+                            pendingBackupPassword?.fill(0.toChar())
+                            pendingBackupPassword = null
+                            Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+                        }
+                }
+            )
+        }
+        restorePasswordUri?.let { uri ->
+            PasswordDialog(
+                title = "ARGUS-Sicherung wiederherstellen",
+                confirmationRequired = false,
+                explanation = "Geben Sie das Passwort der .argusbackup-Datei ein. Die Sicherung wird vollständig geprüft, bevor vorhandene Daten ersetzt werden.",
+                confirmLabel = "Prüfen",
+                onDismiss = { restorePasswordUri = null },
+                onConfirm = { password ->
+                    restorePasswordUri = null
+                    restoreRequest = RestoreRequest(uri, password)
+                }
+            )
+        }
+        restoreRequest?.let { request ->
+            AlertDialog(
+                onDismissRequest = {
+                    request.password.fill(0.toChar())
+                    restoreRequest = null
+                },
+                title = { Text("Vorhandene Daten ersetzen?") },
+                text = {
+                    Text("Die aktuelle Datenbank und alle lokalen Paket- und Mediendaten werden nach erfolgreicher Prüfung ersetzt. Die App muss anschließend beendet und manuell erneut geöffnet werden. Bei einem Installationsfehler werden die Originaldaten wiederhergestellt.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        restoreRequest = null
+                        vm.restoreBackup(request.uri, request.password)
+                    }) { Text("Wiederherstellen") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        request.password.fill(0.toChar())
+                        restoreRequest = null
+                    }) { Text("Abbrechen") }
+                }
+            )
+        }
+        if (restoreReady) {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Wiederherstellung vorbereitet") },
+                text = { Text("Die Sicherung ist gültig. Beenden Sie ARGUS jetzt und öffnen Sie die App anschließend erneut. Erst beim nächsten Start wird die vorbereitete Wiederherstellung übernommen.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        context.findActivity()?.finishAffinity()
+                        Process.killProcess(Process.myPid())
+                    }) {
+                        Text("App jetzt beenden")
+                    }
+                }
+            )
+        }
         if (protectedExportDialog) {
             PasswordDialog(
                 title = "Kontrolldaten geschützt exportieren",
@@ -816,6 +916,32 @@ fun ArgusApp(
                             }
                         }
                     )
+                }
+            }
+            composable("backup") {
+                Page("Datensicherung", showTitle = false) {
+                    Text("Erstellen Sie eine verschlüsselte Sicherung von Datenbank, Paketarchiven, Paketmedien und Kontrollenmedien oder stellen Sie eine zuvor exportierte .argusbackup-Datei wieder her.")
+                    Button(
+                        enabled = !backupBusy,
+                        onClick = { reauthenticate { backupExportDialog = true } },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Sicherung erstellen") }
+                    Button(
+                        enabled = !backupBusy,
+                        onClick = {
+                            reauthenticate {
+                                runCatching {
+                                    restorePicker.launch(
+                                        arrayOf("application/octet-stream", "application/zip")
+                                    )
+                                }.onFailure {
+                                    Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Sicherung wiederherstellen") }
+                    if (backupBusy) Text("Sicherung wird verarbeitet …")
                 }
             }
             composable("inspection") {

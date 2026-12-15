@@ -215,6 +215,22 @@ Export wird verschlüsselt; die unverschlüsselte ZIP-Option bleibt verfügbar. 
 weder die Android-Backupliste noch ersetzt sie Gerätesicherheit, sichere Entwicklung oder einen
 produktiven Sicherheitsnachweis.
 
+## Datensicherung und Wiederherstellung
+
+Unter „Verwaltung → Datensicherung“ kann eine verschlüsselte `.argusbackup`-Datei erstellt oder
+wiederhergestellt werden. Sie enthält einen konsistenten SQLite-Snapshot der Room-Daten sowie die
+kanonischen Paket-ZIPs und Paket-/Kontrollmedien. Manifest, Größen, Prüfsummen, ZIP-Pfade,
+Room-Schema und SQLite-Integrität werden vor dem Wiederherstellen geprüft. Der Container wird mit
+dem versionierten AES-256-GCM-Envelope und einem nutzerseitig vergebenen Passwort geschützt;
+Passwörter können nicht wiederhergestellt werden.
+
+Die Wiederherstellung wird in privaten, ziel-dateisystemnahen Staging-Bereichen vorbereitet und
+erst beim nächsten Prozessstart atomar übernommen. Originale werden bis zum erfolgreichen Abschluss
+als Rollback erhalten. Bei unterbrochener oder fehlerhafter Installation bleibt die App im
+Sicherheitszustand und die nächste Prüfung versucht weder eine unvollständige noch eine still
+teilweise Wiederherstellung zu akzeptieren. Cache, Diagnosen und temporäre Exportdateien sind nicht
+Teil der Sicherung.
+
 ## Stand und Einschränkungen
 
 Die App speichert begrenzte lokale Betriebsdiagnosen für ausgewählte Import-, Speicher-, Medien-,
@@ -262,5 +278,6 @@ harten Prozessabbruch sind nicht automatisch in eine abspielbare Datei rückfüh
 Speichervorgänge werden nicht als dauerhaft ausstehend wiederhergestellt. Noch nicht zugeordnete
 Dateien werden nicht exportiert.
 Ein vollständiger End-to-End-Test auf Android-Geräten, eine Sicherheits- und Datenschutzfreigabe,
-Zugriffskontrolle, Backup-/Wiederherstellungsstrategie und ein Betriebskonzept stehen aus.
+Zugriffskontrolle, organisationsseitige Schlüssel-/Passwortverwaltung, at-rest-Verschlüsselung der
+aktiven Room-/Medien-Arbeitskopie und ein Betriebskonzept stehen aus.
 Der Prototyp darf deshalb nicht für echte behördliche Kontrollen oder sensible Daten eingesetzt werden.

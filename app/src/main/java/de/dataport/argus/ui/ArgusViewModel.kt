@@ -8,6 +8,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import de.dataport.argus.BuildConfig
+import de.dataport.argus.backup.BackupRepository
 import de.dataport.argus.data.local.AnswerDraftEntity
 import de.dataport.argus.data.local.ArgusDao
 import de.dataport.argus.data.local.CompletionReview
@@ -92,7 +93,8 @@ class ArgusViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val diagnosticLogger: DiagnosticLogger,
     private val diagnosticReportRepository: DiagnosticReportRepository,
-    private val appLockManager: AppLockManager
+    private val appLockManager: AppLockManager,
+    private val backupRepository: BackupRepository
 ) : AndroidViewModel(app) {
     val packages = repository.packages.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val inspections = repository.inspections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -131,6 +133,10 @@ class ArgusViewModel @Inject constructor(
     val diagnosticEvents = mutableDiagnosticEvents.asStateFlow()
     private val mutableDiagnosticsBusy = MutableStateFlow(false)
     val diagnosticsBusy = mutableDiagnosticsBusy.asStateFlow()
+    private val mutableBackupBusy = MutableStateFlow(false)
+    val backupBusy = mutableBackupBusy.asStateFlow()
+    private val mutableRestoreReady = MutableStateFlow(false)
+    val restoreReady = mutableRestoreReady.asStateFlow()
 
     init {
         selectedId.value?.let { loadSelection(it) }
@@ -818,6 +824,42 @@ class ArgusViewModel @Inject constructor(
 
     fun refreshDiagnostics() = diagnosticsAction {
         mutableDiagnosticEvents.value = diagnosticLogger.snapshot()
+    }
+
+    fun createBackup(uri: Uri, password: CharArray) = backupAction {
+        try {
+            appLockManager.requireUnlocked()
+            backupRepository.createBackup(password, uri)
+            mutableMessage.value = "Sicherung wurde geschützt exportiert."
+        } finally {
+            password.fill(0.toChar())
+        }
+    }
+
+    fun restoreBackup(uri: Uri, password: CharArray) = backupAction {
+        try {
+            appLockManager.requireUnlocked()
+            backupRepository.restore(uri, password)
+            mutableRestoreReady.value = true
+        } finally {
+            password.fill(0.toChar())
+        }
+    }
+
+    private fun backupAction(block: suspend () -> Unit) {
+        if (mutableBackupBusy.value) return
+        mutableBackupBusy.value = true
+        viewModelScope.launch {
+            try {
+                actionMutex.withLock { block() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableMessage.value = e.message ?: "Die Sicherungsaktion ist fehlgeschlagen."
+            } finally {
+                mutableBackupBusy.value = false
+            }
+        }
     }
 
     fun clearDiagnostics() = diagnosticsAction {

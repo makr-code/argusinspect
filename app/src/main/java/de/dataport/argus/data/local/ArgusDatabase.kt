@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PendingMediaEntity::class, FollowUpItemEntity::class, SectionProgressEntity::class
     ],
     version = 7,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class ArgusDatabase : RoomDatabase() {
     abstract fun dao(): ArgusDao
