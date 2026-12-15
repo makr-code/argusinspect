@@ -159,7 +159,15 @@ internal fun ArchivedInspectionScreen(
                                             onCheckedChange = null,
                                             enabled = false
                                         )
-                                        Text(question.question, style = MaterialTheme.typography.titleMedium)
+                                        Column {
+                                            Text(question.question, style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                if (reviewField?.valueJson == "true") "Prüfpunkt bearbeitet"
+                                                else "Nicht als bearbeitet dokumentiert",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 } else {
                                     Text(question.question, style = MaterialTheme.typography.titleMedium)

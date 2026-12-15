@@ -1022,15 +1022,17 @@ private fun SectionHeader(
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge)
-                Text(
-                    sectionStatusLabel(status),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = when (status) {
-                        "bearbeitet" -> MaterialTheme.colorScheme.primary
-                        "unvollstaendig" -> MaterialTheme.colorScheme.error
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
+                if (SectionSummaryField.STATUS in fields) {
+                    Text(
+                        sectionStatusLabel(status),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = when (status) {
+                            "bearbeitet" -> MaterialTheme.colorScheme.primary
+                            "unvollstaendig" -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
             }
             if (onToggle != null) {
                 TextButton(onClick = onToggle) {
