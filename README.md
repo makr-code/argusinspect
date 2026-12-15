@@ -218,7 +218,10 @@ Gerät sowie Status und fachliche Bewertung bleiben dabei unverändert. Nach dem
 Inspektionsakte versiegelt und diese Metadaten sind unveränderlich. Das Speichern schützt mit dem
 ursprünglichen Änderungszeitpunkt gegen gleichzeitige oder zwischenzeitliche Änderungen.
 Medienergebnisse werden dem beim Start gewählten Prüfpunkt beziehungsweise der Feststellung
-zugeordnet. Vorübergehend abgewiesene oder unterbrochene Aufnahmen können unter
+zugeordnet. Bis zum Kontrollabschluss kann die Zuordnung eines gespeicherten Anhangs korrigiert
+werden; Dateiinhalt, Dateiname, Prüfsumme, Aufnahmezeit, Person und Gerät bleiben unverändert.
+Dabei werden die Bestätigungen der bisher und neu betroffenen Abschnitte zurückgesetzt.
+Vorübergehend abgewiesene oder unterbrochene Aufnahmen können unter
 „Medienwiederherstellung“ erneut einem Prüfpunkt der ursprünglichen, noch offenen Kontrolle
 zugeordnet oder verworfen werden. Technisch unvollständige Video- oder Audiodateien nach einem
 harten Prozessabbruch sind nicht automatisch in eine abspielbare Datei rückführbar. Offene

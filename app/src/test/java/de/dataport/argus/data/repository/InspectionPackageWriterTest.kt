@@ -5,6 +5,7 @@ import de.dataport.argus.data.local.DynamicFindingEntity
 import de.dataport.argus.data.local.FollowUpItemEntity
 import de.dataport.argus.data.local.InspectionEntity
 import de.dataport.argus.data.local.InspectionResponseEntity
+import de.dataport.argus.data.local.MediaAttachmentEntity
 import de.dataport.argus.data.local.SectionProgressEntity
 import de.dataport.argus.data.parser.PackageParser
 import java.io.ByteArrayInputStream
@@ -115,5 +116,58 @@ class InspectionPackageWriterTest {
         )
         assertEquals(hash, MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
             .joinToString("") { "%02x".format(it.toInt() and 0xff) })
+    }
+
+    @Test
+    fun retargetedAttachmentKeepsFileAndChecksumDuringSealedRoundTrip() = runBlocking {
+        val assets = File("src/main/assets/demo_working")
+        val archive = temporaryFolder.newFile("retarget-source.zip")
+        ZipOutputStream(archive.outputStream()).use { zip ->
+            assets.walkTopDown().filter(File::isFile).forEach { file ->
+                zip.putNextEntry(ZipEntry(file.relativeTo(assets).invariantSeparatorsPath))
+                file.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+        val parser = PackageParser()
+        val source = archive.inputStream().use { parser.readZip(it) }
+        val sourceChecksum = MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val pkg = ChecklistPackageEntity(
+            source.packageId, source.packageVersion, source.title, "imported",
+            Json.encodeToString(source), archive.absolutePath, sourceChecksum
+        )
+        val inspection = InspectionEntity(
+            "retarget-inspection", source.packageId, source.packageVersion,
+            source.checklistId, source.checklistVersion, source.facilityId,
+            "completed", "started", "completed", "person", "device", "1",
+            "sync_pending", "completed"
+        )
+        val mediaDirectory = File(temporaryFolder.root, "media/${inspection.inspectionId}").apply {
+            check(isDirectory || mkdirs())
+        }
+        val bytes = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01
+        )
+        val mediaFile = File(mediaDirectory, "capture.png").apply { writeBytes(bytes) }
+        val checksum = MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val retargeted = MediaAttachmentEntity(
+            "media-1", inspection.inspectionId, "documents", null, "image/png",
+            mediaFile.name, mediaFile.absolutePath, null, "captured",
+            "person", "device", checksum, "pending"
+        )
+        val output = ByteArrayOutputStream()
+
+        InspectionPackageWriter(temporaryFolder.root, temporaryFolder.root, parser).write(
+            inspection, pkg, emptyList(), emptyList(), emptyList(), listOf(retargeted), output
+        )
+
+        val imported = parser.readZip(ByteArrayInputStream(output.toByteArray()))
+        val exportedMedia = requireNotNull(imported.inspectionResults).media.single()
+        assertEquals("documents", exportedMedia.questionId)
+        assertEquals(null, exportedMedia.findingId)
+        assertEquals(checksum, exportedMedia.checksum)
+        assertEquals(bytes.toList(), mediaFile.readBytes().toList())
     }
 }

@@ -592,6 +592,9 @@ interface ArgusDao {
     @Query("SELECT * FROM MediaAttachmentEntity WHERE inspectionId = :id ORDER BY mediaId")
     suspend fun getMedia(id: String): List<MediaAttachmentEntity>
 
+    @Query("SELECT * FROM MediaAttachmentEntity WHERE mediaId = :id")
+    suspend fun getMediaById(id: String): MediaAttachmentEntity?
+
     @Query("SELECT * FROM MediaAttachmentEntity ORDER BY capturedAt, mediaId")
     suspend fun getAllMedia(): List<MediaAttachmentEntity>
 
@@ -655,6 +658,58 @@ interface ArgusDao {
             "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
         }
         saveMedia(value)
+    }
+
+    @Transaction
+    suspend fun retargetInspectionMedia(
+        mediaId: String,
+        inspectionId: String,
+        questionId: String?,
+        findingId: String?,
+        modifiedAt: String
+    ) {
+        val existing = getMediaById(mediaId) ?: error("Die Aufnahme wurde nicht gefunden.")
+        check(existing.inspectionId == inspectionId) {
+            "Die Aufnahme gehört nicht zu dieser Kontrolle."
+        }
+        val inspection = validateMediaTarget(inspectionId, questionId, findingId)
+        if (existing.questionId == questionId && existing.findingId == findingId) return
+
+        val oldSectionId = findMediaTargetSectionId(
+            inspection, existing.questionId, existing.findingId
+        )
+        val newSectionId = findMediaTargetSectionId(inspection, questionId, findingId)
+        check(markInspectionModified(inspectionId, modifiedAt) == 1) {
+            "Abgeschlossene oder nicht vorhandene Kontrollen können nicht bearbeitet werden."
+        }
+        saveMedia(existing.copy(questionId = questionId, findingId = findingId))
+        setOfNotNull(oldSectionId, newSectionId).forEach { sectionId ->
+            saveProgress(
+                SectionProgressEntity(inspectionId, sectionId, "in_bearbeitung")
+            )
+        }
+    }
+
+    suspend fun findMediaTargetSectionId(
+        inspection: InspectionEntity,
+        questionId: String?,
+        findingId: String?
+    ): String? {
+        if (findingId != null) {
+            return getFinding(findingId)
+                ?.takeIf { it.inspectionId == inspection.inspectionId }
+                ?.sectionId
+        }
+        if (questionId != null) {
+            val pkg = getPackage(inspection.packageId, inspection.packageVersion) ?: return null
+            val checklist = runCatching {
+                Json.decodeFromString<ChecklistPackage>(pkg.packageJson)
+            }.getOrNull() ?: return null
+            return checklist.sections.firstOrNull { section ->
+                section.questions.any { it.id == questionId }
+            }?.id
+        }
+        return null
     }
 
     @Transaction

@@ -15,6 +15,7 @@ import de.dataport.argus.data.local.DynamicFindingEntity
 import de.dataport.argus.data.local.FollowUpItemEntity
 import de.dataport.argus.data.local.InspectionEntity
 import de.dataport.argus.data.local.InspectionResponseEntity
+import de.dataport.argus.data.local.MediaAttachmentEntity
 import de.dataport.argus.data.local.PendingMediaEntity
 import de.dataport.argus.data.local.SectionProgressEntity
 import de.dataport.argus.data.repository.ArgusRepository
@@ -562,6 +563,30 @@ class ArgusViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 error("${e.message}\nDie nicht zugeordnete Aufnahme bleibt im App-Speicher.")
+            }
+        }
+    }
+
+    fun retargetMedia(attachment: MediaAttachmentEntity, target: MediaTarget) {
+        val inspectionId = selectedId.value ?: return
+        val generation = selectionGeneration
+        runAction {
+            check(selectedId.value == inspectionId && selectionGeneration == generation) {
+                "Die ausgewählte Kontrolle wurde geändert. Bitte die Zuordnung erneut wählen."
+            }
+            check(attachment.inspectionId == inspectionId && target.inspectionId == inspectionId) {
+                "Die Aufnahme gehört nicht zur ausgewählten Kontrolle."
+            }
+            checkMediaRegistrationAllowed(target)
+            dao.retargetInspectionMedia(
+                attachment.mediaId,
+                target.inspectionId,
+                target.questionId,
+                target.findingId,
+                Instant.now().toString()
+            )
+            if (selectedId.value == inspectionId && selectionGeneration == generation) {
+                mutableMessage.value = "Medienzuordnung geändert. Die Datei wurde nicht verändert."
             }
         }
     }

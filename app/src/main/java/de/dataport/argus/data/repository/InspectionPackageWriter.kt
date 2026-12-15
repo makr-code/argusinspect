@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -211,14 +212,17 @@ class InspectionPackageWriter private constructor(
     }
 
     private fun openMedia(path: String, inspectionId: String): InputStream {
-        val uri = android.net.Uri.parse(path)
-        require(uri.scheme == null || uri.scheme == "file") { "Unsupported media URI" }
+        val isWindowsPath = Regex("^[A-Za-z]:[\\\\/]").containsMatchIn(path)
+        val uri = if (!isWindowsPath && Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(path)) {
+            URI(path)
+        } else null
+        require(uri == null || uri.scheme == "file") { "Unsupported media URI" }
         val root = File(filesDirectory(), "media").canonicalFile
         val directory = File(root, inspectionId).canonicalFile
         require(directory.parentFile == root && directory.name == inspectionId) {
             "Invalid inspection media directory"
         }
-        val file = File(if (uri.scheme == "file") requireNotNull(uri.path) else path).canonicalFile
+        val file = File(if (uri?.scheme == "file") requireNotNull(uri.path) else path).canonicalFile
         require(file.parentFile == directory) { "Media outside inspection directory" }
         return file.inputStream()
     }

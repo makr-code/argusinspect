@@ -64,6 +64,64 @@ class MediaTargetTest {
         assertEquals("pending", dao.pending?.pendingId)
     }
 
+    @Test
+    fun retargetingCommittedMediaPreservesEvidenceAndResetsBothSections() = runBlocking {
+        val dao = FakeMediaDao()
+        val original = attachment(questionId = "question-one").copy(
+            storageReference = "stored/reference",
+            checksum = "immutable-checksum"
+        )
+        dao.saved += original
+
+        dao.retargetInspectionMedia(
+            original.mediaId, original.inspectionId, null, "own", "retargeted"
+        )
+
+        assertEquals(original.copy(questionId = null, findingId = "own"), dao.saved.single())
+        assertEquals(1, dao.modifications)
+        assertEquals("retargeted", dao.lastModification)
+        assertEquals("in_bearbeitung", dao.progress["section"]?.status)
+        assertEquals("in_bearbeitung", dao.progress["section-two"]?.status)
+    }
+
+    @Test
+    fun retargetingValidatesOwnershipTargetsCompletionAndIsANoOpForSameTarget() = runBlocking {
+        val dao = FakeMediaDao()
+        dao.saved += attachment(questionId = "question-one")
+
+        dao.retargetInspectionMedia("media", "one", "question-one", null, "unchanged")
+        assertEquals(0, dao.modifications)
+
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                dao.retargetInspectionMedia("media", "other", "question-one", null, "changed")
+            }
+        }
+        listOf(
+            Pair("question-one", "own"),
+            Pair("question-from-other-package", null),
+            Pair(null, "foreign")
+        ).forEach { (questionId, findingId) ->
+            assertThrows(Exception::class.java) {
+                runBlocking {
+                    dao.retargetInspectionMedia(
+                        "media", "one", questionId, findingId, "changed"
+                    )
+                }
+            }
+        }
+        assertEquals(0, dao.modifications)
+
+        dao.current = dao.current.copy(status = "completed")
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                dao.retargetInspectionMedia("media", "one", "question-one", null, "changed")
+            }
+        }
+        assertEquals(0, dao.modifications)
+        assertEquals("question-one", dao.saved.single().questionId)
+    }
+
     private fun attachment(questionId: String? = null, findingId: String? = null) =
         MediaAttachmentEntity(
             "media", "one", questionId, findingId, "image/jpeg", "capture.jpg",
@@ -92,14 +150,16 @@ class MediaTargetTest {
             {"packageId":"package-one","packageVersion":"1","title":"Package","facilityId":"facility",
              "facilityName":"Facility","location":"","permitNumber":"","checklistId":"checklist",
              "checklistVersion":"1","sections":[{"id":"section","title":"Section","questions":[
-             {"id":"question-one","question":"Question","responseSchema":"answer"}]}],
+             {"id":"question-one","question":"Question","responseSchema":"answer"}]},
+             {"id":"section-two","title":"Second Section","questions":[
+             {"id":"question-two","question":"Second Question","responseSchema":"answer"}]}],
              "schemas":{},"presentation":{"schemaVersion":"1.0","inspection":{}},"databaseContract":"","mediaContract":""}
             """.trimIndent()
         )
 
         override suspend fun getFinding(id: String): DynamicFindingEntity? =
             if (id == "missing") null else DynamicFindingEntity(
-                id, if (id == "own") "one" else "two", null, "category", "\"location\"",
+                id, if (id == "own") "one" else "two", "section-two", "category", "\"location\"",
                 "text", "", "", "", "\"\"", "", "", "now", "person"
             )
 
@@ -109,7 +169,12 @@ class MediaTargetTest {
             return if (current.inspectionId == id && current.status != "completed") 1 else 0
         }
 
-        override suspend fun saveMedia(value: MediaAttachmentEntity) { saved += value }
+        override suspend fun saveMedia(value: MediaAttachmentEntity) {
+            saved.removeAll { it.mediaId == value.mediaId }
+            saved += value
+        }
+
+        override suspend fun getMediaById(id: String) = saved.singleOrNull { it.mediaId == id }
 
         override suspend fun getPendingMedia(pendingId: String) =
             pending?.takeIf { it.pendingId == pendingId }
@@ -126,6 +191,28 @@ class MediaTargetTest {
 
         override suspend fun promotePendingMedia(pendingId: String, value: MediaAttachmentEntity) =
             super<ArgusDao>.promotePendingMedia(pendingId, value)
+
+        override suspend fun retargetInspectionMedia(
+            mediaId: String,
+            inspectionId: String,
+            questionId: String?,
+            findingId: String?,
+            modifiedAt: String
+        ) = super<ArgusDao>.retargetInspectionMedia(
+            mediaId, inspectionId, questionId, findingId, modifiedAt
+        )
+
+        override suspend fun findMediaTargetSectionId(
+            inspection: InspectionEntity,
+            questionId: String?,
+            findingId: String?
+        ) = super<ArgusDao>.findMediaTargetSectionId(inspection, questionId, findingId)
+
+        val progress = mutableMapOf<String, SectionProgressEntity>()
+
+        override suspend fun saveProgress(value: SectionProgressEntity) {
+            progress[value.sectionId] = value
+        }
     }
 }
 

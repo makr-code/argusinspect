@@ -156,6 +156,7 @@ fun ArgusApp(
     var archivePackageVersion by rememberSaveable { mutableStateOf<String?>(null) }
     var findingDialog by remember { mutableStateOf<FindingDialogRequest?>(null) }
     var deletingFinding by remember { mutableStateOf<DynamicFindingEntity?>(null) }
+    var mediaRetargetRequest by remember { mutableStateOf<MediaAttachmentEntity?>(null) }
     var mediaInspectionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var mediaQuestionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var mediaFindingTarget by rememberSaveable { mutableStateOf<String?>(null) }
@@ -198,6 +199,11 @@ fun ArgusApp(
             progress.all { it.inspectionId == active.inspectionId }
     } == true
     val readOnly = visibleInspection?.status == "completed"
+    LaunchedEffect(visibleInspection?.inspectionId, readOnly) {
+        if (readOnly || mediaRetargetRequest?.inspectionId != visibleInspection?.inspectionId) {
+            mediaRetargetRequest = null
+        }
+    }
     val voiceRegistrationPending = pendingVoiceMediaFileName != null &&
         pendingVoiceMediaInspectionId == visibleInspection?.inspectionId
     LaunchedEffect(pendingVoiceMediaFileName, pendingVoiceMediaInspectionId, media, message) {
@@ -484,6 +490,20 @@ fun ArgusApp(
                 }
             )
         }
+        mediaRetargetRequest?.takeIf {
+            !readOnly && it.inspectionId == visibleInspection?.inspectionId
+        }?.let { attachment ->
+            MediaRetargetDialog(
+                attachment = attachment,
+                packageQuestions = selectedPackage?.sections?.flatMap { it.questions }.orEmpty(),
+                findings = findings.filter { it.inspectionId == attachment.inspectionId },
+                onDismiss = { mediaRetargetRequest = null },
+                onSave = { target ->
+                    vm.retargetMedia(attachment, target)
+                    mediaRetargetRequest = null
+                }
+            )
+        }
         completionReview?.let { review -> AlertDialog(
             onDismissRequest = { completionReview = null; vm.cancelCompletionReview() },
             title = { Text("Kontrolle abschließen") },
@@ -720,6 +740,7 @@ fun ArgusApp(
                                                     (recordingVoice && voiceTarget?.inspectionId == activeInspection.inspectionId && voiceTarget?.questionId == q.id),
                                                 readOnly = readOnly,
                                                 onOpenMedia = { selectedAttachment = MediaAccessItem.Inspection(it) },
+                                                onRetargetMedia = { mediaRetargetRequest = it },
                                                 onOpenPackagedMedia = {
                                                     selectedAttachment = MediaAccessItem.Packaged(it)
                                                 },
@@ -828,7 +849,19 @@ fun ArgusApp(
                                 }
                                 media.filter { it.findingId == finding.findingId }.forEach { attachment ->
                                     val item = MediaAccessItem.Inspection(attachment)
-                                    MediaAccessLink(item, "Anlage: ${attachment.fileName}") { selectedAttachment = item }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        MediaAccessLink(item, "Anlage: ${attachment.fileName}") {
+                                            selectedAttachment = item
+                                        }
+                                        if (!readOnly) {
+                                            TextButton(onClick = { mediaRetargetRequest = attachment }) {
+                                                Text("Zuordnung ändern")
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1175,6 +1208,72 @@ private fun FindingDialog(
                 Text("Speichern")
             }
         },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } }
+    )
+}
+
+@Composable
+private fun MediaRetargetDialog(
+    attachment: MediaAttachmentEntity,
+    packageQuestions: List<Question>,
+    findings: List<DynamicFindingEntity>,
+    onDismiss: () -> Unit,
+    onSave: (MediaTarget) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Medienzuordnung ändern") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("Datei: ${attachment.fileName}", style = MaterialTheme.typography.titleSmall)
+                Text("Prüfpunkt", style = MaterialTheme.typography.labelLarge)
+                packageQuestions.forEach { question ->
+                    val isCurrent = attachment.questionId == question.id
+                    TextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !isCurrent,
+                        onClick = {
+                            onSave(
+                                MediaTarget(
+                                    attachment.inspectionId,
+                                    questionId = question.id
+                                )
+                            )
+                        }
+                    ) {
+                        Text(
+                            "Prüfpunkt: ${question.question}" +
+                                if (isCurrent) " (aktuelle Zuordnung)" else ""
+                        )
+                    }
+                }
+                Text("Feststellung", style = MaterialTheme.typography.labelLarge)
+                findings.forEach { finding ->
+                    val isCurrent = attachment.findingId == finding.findingId
+                    TextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !isCurrent,
+                        onClick = {
+                            onSave(
+                                MediaTarget(
+                                    attachment.inspectionId,
+                                    findingId = finding.findingId
+                                )
+                            )
+                        }
+                    ) {
+                        Text(
+                            "Feststellung: ${finding.findingText}" +
+                                if (isCurrent) " (aktuelle Zuordnung)" else ""
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } }
     )
 }
@@ -1834,6 +1933,7 @@ private fun QuestionCard(
     voiceEnabled: Boolean,
     readOnly: Boolean,
     onOpenMedia: (MediaAttachmentEntity) -> Unit,
+    onRetargetMedia: (MediaAttachmentEntity) -> Unit,
     onOpenPackagedMedia: (PackageMedia) -> Unit,
     onSave: (String, String) -> Unit,
     onPhoto: () -> Unit,
@@ -2008,10 +2108,20 @@ private fun QuestionCard(
                         readOnly = readOnly
                     ) { saveField("free_text", it) }
                     media.forEach { attachment ->
-                        MediaAccessLink(
-                            MediaAccessItem.Inspection(attachment),
-                            "Anlage: ${attachment.fileName}"
-                        ) { onOpenMedia(attachment) }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            MediaAccessLink(
+                                MediaAccessItem.Inspection(attachment),
+                                "Anlage: ${attachment.fileName}"
+                            ) { onOpenMedia(attachment) }
+                            if (!readOnly) {
+                                TextButton(onClick = { onRetargetMedia(attachment) }) {
+                                    Text("Zuordnung ändern")
+                                }
+                            }
+                        }
                     }
                     val showFollowUp = when (presentation.followUp) {
                         FollowUpPresentation.HIDDEN -> false
