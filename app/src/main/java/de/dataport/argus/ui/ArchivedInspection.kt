@@ -1,12 +1,14 @@
 package de.dataport.argus.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import de.dataport.argus.data.local.InspectionResponseEntity
 import de.dataport.argus.data.local.SectionProgressEntity
@@ -143,17 +146,32 @@ internal fun ArchivedInspectionScreen(
                         }
                         Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                             Column(Modifier.padding(12.dp)) {
-                                Text(question.question, style = MaterialTheme.typography.titleMedium)
-                                if (fields.isEmpty()) Text("Keine Antwort dokumentiert")
-                                val visibleFields = if (compact && !expanded) fields.filter {
-                                    it.fieldId == "answer" || it.fieldId == pkg.presentation.inspection.reviewFieldId
-                                } else fields
-                                visibleFields.forEach { field ->
-                                    if (field.fieldId == pkg.presentation.inspection.reviewFieldId) {
-                                        Text(if (field.valueJson == "true") "Prüfpunkt bearbeitet" else "Prüfpunkt nicht abgehakt")
-                                    } else {
-                                        Text("${archiveFieldLabel(field.fieldId)}: ${archiveValue(field.valueJson)}")
+                                val reviewField = fields.firstOrNull {
+                                    it.fieldId == pkg.presentation.inspection.reviewFieldId
+                                }
+                                if (pkg.presentation.inspection.reviewFieldId != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = reviewField?.valueJson == "true",
+                                            onCheckedChange = null,
+                                            enabled = false
+                                        )
+                                        Text(question.question, style = MaterialTheme.typography.titleMedium)
                                     }
+                                } else {
+                                    Text(question.question, style = MaterialTheme.typography.titleMedium)
+                                }
+                                if (fields.isEmpty()) Text("Keine Antwort dokumentiert")
+                                val visibleFields = (if (compact && !expanded) {
+                                    fields.filter { it.fieldId == "answer" }
+                                } else {
+                                    fields
+                                }).filterNot { it.fieldId == pkg.presentation.inspection.reviewFieldId }
+                                visibleFields.forEach { field ->
+                                    Text("${archiveFieldLabel(field.fieldId)}: ${archiveValue(field.valueJson)}")
                                 }
                                 if (compact && media.isNotEmpty()) Text("Anhänge: ${media.size}")
                                 if (compact && !expanded && fields.any { it.fieldId == "free_text" && archiveValue(it.valueJson).isNotBlank() }) {

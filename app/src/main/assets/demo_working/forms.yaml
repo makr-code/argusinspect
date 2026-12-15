@@ -17,3 +17,5 @@ schemas:
       - Abfalllager und Entsorgungsbereiche
       - Sicherheitseinrichtungen und Fluchtwege
       - Technische Anlagen und Nebenanlagen
+  standard_deviation:
+    type: text

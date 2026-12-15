@@ -78,6 +78,11 @@ class PresentationModelsTest {
             packageModel.copy(presentation = defaultPresentationDefinition())
                 .presentationPlan().questions.getValue("q1").layout
         )
+        assertEquals(
+            PresentationContainer.PLAIN,
+            packageModel.copy(presentation = defaultPresentationDefinition())
+                .presentationPlan().sections.getValue("A").container
+        )
     }
 
     @Test

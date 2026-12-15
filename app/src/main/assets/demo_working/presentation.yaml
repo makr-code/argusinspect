@@ -2,7 +2,15 @@ schema_version: "1.0"
 inspection:
   section_layout: accordion
   review_field_id: reviewed
+sections:
+  defaults:
+    container: plain
+    summary_fields: [progress, deviations, not_checkable, findings]
 questions:
   defaults:
+    container: card
     layout: compact
     media_actions: [photo, video, document, voice]
+    authority_data: collapsible
+    legal_references: collapsible
+    follow_up: inline_when_deviation

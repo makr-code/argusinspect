@@ -47,7 +47,7 @@ Demo unverändert mit ihrem damaligen Status `open`; der 2026-Nachweis ist kein 
 2025-Akte.
 Die abgeschlossene Demo-Akte bleibt unverändert; für eine neue Kontrolle kann stattdessen das
 bearbeitbare Demo-Paket separat importiert werden. Bereits importierte Paketversionen werden nicht
-überschrieben. Die aktualisierte bearbeitbare Demo trägt Paket- und Checklistenfassung `1.1` und kann
+überschrieben. Die aktualisierte bearbeitbare Demo trägt Paket- und Checklistenfassung `1.2` und kann
 neben der bisherigen Fassung `1.0` importiert werden.
 
 Zugelassen sind JPEG, PNG, WebP, HEIC, MP4, MOV, M4A, MP3, WAV, OGG, PDF, TXT und CSV. Die YAML-Dateien
@@ -99,9 +99,13 @@ inspection:
 
 Prüfpunkte können über `questions.defaults.layout: compact` kompakt dargestellt werden;
 ein `questions.overrides.<Prüfpunkt-ID>.layout` überschreibt die Vorgabe. Ohne Angabe bleibt
-`expanded` das bisherige Layout. Kompakte Karten zeigen kurze Auswahloptionen und konfigurierte
-Medienaktionen direkt; weitere Eingaben und Anhänge stehen unter „Details“. Pflichtwarnungen,
-Speicherfehler und vorhandene Anhänge bleiben auch bei geschlossenen Details sichtbar.
+`expanded` das bisherige Layout. Abschnitte werden standardmäßig flach gruppiert; jeder Prüfpunkt
+steht in einer eigenen Karte. Die fachliche Antwort und konfigurierte Medienaktionen bleiben
+direkt bedienbar, während Behördendaten, Freitext, Folgefelder und Anhänge unter „Details“ stehen.
+Radio- und Mehrfachauswahl wird im kompakten Layout ausschließlich anhand des Schematyps als
+umlaufende Auswahl-Chips dargestellt; Textlänge oder Optionsanzahl beeinflussen die Auswahl des
+Steuerelements nicht. Pflichtwarnungen, Speicherfehler und vorhandene Anhänge bleiben auch bei
+geschlossenen Details sichtbar.
 
 Die Startseite ist als lokales Dashboard aufgebaut. Sie zeigt den Arbeitsstand, laufende Kontrollen,
 startbereite Pakete, zuletzt abgeschlossene Kontrollen und den derzeit nicht konfigurierten

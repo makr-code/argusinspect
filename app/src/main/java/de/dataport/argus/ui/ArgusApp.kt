@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -66,7 +65,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -967,6 +965,9 @@ private fun sectionSummary(
     }
 }.joinToString(" · ")
 
+internal fun usesSegmentedAnswerControl(type: String, layout: QuestionLayout): Boolean =
+    layout == QuestionLayout.COMPACT && type in setOf("radio", "checkbox_group")
+
 @Composable
 private fun PresentationSurface(
     container: PresentationContainer,
@@ -1121,7 +1122,6 @@ private fun QuestionCard(
     var showLegal by remember(question.id, presentation.legalReferences) {
         mutableStateOf(presentation.legalReferences == DisclosurePresentation.EXPANDED)
     }
-    val checked = value == "true"
     val selectedOptions = drafts["answer"]?.let { responseListValue(it.valueJson) }
         ?: responseList(responses, question.id, "answer")
     val freeText = fieldValue("free_text")
@@ -1134,8 +1134,7 @@ private fun QuestionCard(
                 presentation.followUp == FollowUpPresentation.INLINE
         )
     }
-    val quickOptions = compact && type in setOf("radio", "checkbox_group") &&
-        options.size <= 4 && options.all { it.length <= 22 }
+    val segmentedOptions = usesSegmentedAnswerControl(type, presentation.layout)
 
     fun saveField(field: String, raw: String) = onSave(field, Json.encodeToString(raw))
     fun editTemporal(isDate: Boolean) {
@@ -1152,38 +1151,31 @@ private fun QuestionCard(
     }
 
     PresentationSurface(presentation.container) {
-        Column(Modifier.padding(12.dp)) {
-            if (compact && reviewFieldId != null) {
+        Column(
+            Modifier.padding(if (compact) 12.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (reviewFieldId != null) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                        value = reviewed,
+                        enabled = !readOnly,
+                        role = Role.Checkbox,
+                        onValueChange = { onSave(reviewFieldId, Json.encodeToString(it)) }
+                    ).semantics {
+                        contentDescription = "Prüfpunkt bearbeitet: ${question.question}"
+                    },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(
-                        checked = reviewed,
-                        onCheckedChange = { onSave(reviewFieldId, Json.encodeToString(it)) },
-                        enabled = !readOnly,
-                        modifier = Modifier.semantics {
-                            contentDescription = "Prüfpunkt bearbeitet: ${question.question}"
-                        }
+                    Checkbox(checked = reviewed, onCheckedChange = null, enabled = !readOnly)
+                    Text(
+                        question.question,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(question.question, style = MaterialTheme.typography.titleMedium)
                 }
             } else {
                 Text(question.question, style = MaterialTheme.typography.titleMedium)
-                if (reviewFieldId != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
-                            value = reviewed,
-                            enabled = !readOnly,
-                            role = Role.Checkbox,
-                            onValueChange = { onSave(reviewFieldId, Json.encodeToString(it)) }
-                        ),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(checked = reviewed, onCheckedChange = null, enabled = !readOnly)
-                        Text("Prüfpunkt bearbeitet")
-                    }
-                }
             }
             if (presentation.badge == QuestionBadge.FOLLOW_UP) {
                 Text("Nachkontrolle", color = MaterialTheme.colorScheme.primary)
@@ -1191,228 +1183,119 @@ private fun QuestionCard(
             if (presentation.priority == PresentationPriority.HIGH) {
                 Text("Priorität: hoch", color = MaterialTheme.colorScheme.error)
             }
+            if (question.required) {
+                Text("Pflichtantwort", style = MaterialTheme.typography.labelMedium)
+            }
+            warnings.forEach { warning ->
+                Text(warning.removePrefix("${question.id}: "), color = MaterialTheme.colorScheme.error)
+            }
+
+            Text("Antwort", style = MaterialTheme.typography.labelLarge)
+            QuestionAnswerControl(
+                question = question,
+                type = type,
+                options = options,
+                value = value,
+                selectedOptions = selectedOptions,
+                segmented = segmentedOptions,
+                readOnly = readOnly,
+                compact = compact,
+                onSingleSelect = { saveField("answer", it) },
+                onMultipleSelect = { onSave("answer", Json.encodeToString(it.toList())) },
+                onBooleanSelect = { onSave("answer", Json.encodeToString(it)) },
+                onDate = { editTemporal(true) },
+                onTime = { editTemporal(false) }
+            )
+            if (type == "integer" && value.isNotBlank() && value.toLongOrNull() == null) {
+                Text("Bitte eine gültige Ganzzahl eingeben.", color = MaterialTheme.colorScheme.error)
+            }
+
+            if (presentation.mediaActions.isNotEmpty() && (!readOnly || recording)) {
+                CompactMediaActions(
+                    onPhoto, onVideo, onVoice, onDocument, actions = presentation.mediaActions,
+                    recording = recording, enabled = !readOnly, voiceEnabled = voiceEnabled
+                )
+            }
+            if (media.isNotEmpty()) {
+                Text("Anhänge: ${media.size}", style = MaterialTheme.typography.bodySmall)
+            }
+            if (freeText.isNotBlank()) {
+                Text("Notiz vorhanden", style = MaterialTheme.typography.bodySmall)
+            }
             if (compact) {
-                if (question.required) Text("Pflichtantwort", style = MaterialTheme.typography.labelMedium)
-                warnings.forEach { warning ->
-                    Text(warning.removePrefix("${question.id}: "), color = MaterialTheme.colorScheme.error)
-                }
-                if (media.isNotEmpty()) Text("Anhänge: ${media.size}", style = MaterialTheme.typography.bodySmall)
-                if (freeText.isNotBlank()) Text("Notiz vorhanden", style = MaterialTheme.typography.bodySmall)
-                if (quickOptions) {
-                    FlowRow(
-                        modifier = if (type == "radio") Modifier.selectableGroup() else Modifier,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        options.forEach { option ->
-                            val selected = if (type == "radio") value == option else option in selectedOptions
-                            if (type == "radio") {
-                                Surface(
-                                    modifier = Modifier.heightIn(min = 48.dp).selectable(
-                                        selected = selected,
-                                        enabled = !readOnly,
-                                        role = Role.RadioButton,
-                                        onClick = { saveField("answer", option) }
-                                    ),
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer
-                                        else MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                ) {
-                                    Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                                        Text(option)
-                                    }
-                                }
-                            } else {
-                                FilterChip(
-                                    selected = selected,
-                                    enabled = !readOnly,
-                                    onClick = {
-                                        val updated = if (selected) selectedOptions - option else selectedOptions + option
-                                        onSave("answer", Json.encodeToString(updated.toList()))
-                                    },
-                                    label = { Text(option) },
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    val summary = when (type) {
-                        "checkbox_group" -> selectedOptions.joinToString(", ")
-                        "media_collection" -> ""
-                        "checkbox" -> if (value.isBlank()) "" else if (checked) "Ja" else "Nein"
-                        else -> value
-                    }
-                    if (summary.isNotBlank()) Text(
-                        "Antwort: $summary", style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (!readOnly || recording) {
-                    CompactMediaActions(
-                        onPhoto, onVideo, onVoice, onDocument, actions = presentation.mediaActions,
-                        recording = recording, enabled = !readOnly, voiceEnabled = voiceEnabled
-                    )
-                }
                 TextButton(onClick = { detailsExpanded = !detailsExpanded }) {
                     Text(if (detailsExpanded) "Details schließen" else "Details öffnen")
                 }
             }
             if (!compact || detailsExpanded) {
-            if (question.authorityData.isNotBlank() &&
-                presentation.authorityData != DisclosurePresentation.HIDDEN
-            ) {
-                DisclosureContent(
-                    "Vorhandene Daten der Behörde",
-                    presentation.authorityData,
-                    showAuthority,
-                    { showAuthority = !showAuthority }
-                ) { Text(question.authorityData) }
-            }
-            if (question.legalReferences.isNotEmpty() &&
-                presentation.legalReferences != DisclosurePresentation.HIDDEN
-            ) {
-                DisclosureContent(
-                    "Rechtsbezug / Aktenfundstelle",
-                    presentation.legalReferences,
-                    showLegal,
-                    { showLegal = !showLegal }
-                ) { question.legalReferences.forEach { Text(it) } }
-            }
-            if (!quickOptions) when (type) {
-                "radio" -> Column(Modifier.selectableGroup()) {
-                    options.forEach { option ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
-                                selected = value == option,
-                                enabled = !readOnly,
-                                role = Role.RadioButton,
-                                onClick = { saveField("answer", option) }
-                            ),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(selected = value == option, onClick = null, enabled = !readOnly)
-                            Text(option)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (question.authorityData.isNotBlank() &&
+                        presentation.authorityData != DisclosurePresentation.HIDDEN
+                    ) {
+                        DisclosureContent(
+                            "Vorhandene Daten der Behörde",
+                            presentation.authorityData,
+                            showAuthority,
+                            { showAuthority = !showAuthority }
+                        ) { Text(question.authorityData) }
+                    }
+                    if (question.legalReferences.isNotEmpty() &&
+                        presentation.legalReferences != DisclosurePresentation.HIDDEN
+                    ) {
+                        DisclosureContent(
+                            "Rechtsbezug / Aktenfundstelle",
+                            presentation.legalReferences,
+                            showLegal,
+                            { showLegal = !showLegal }
+                        ) { question.legalReferences.forEach { Text(it) } }
+                    }
+                    AnswerTextField(
+                        questionId = question.id,
+                        fieldId = "free_text",
+                        initialValue = freeText,
+                        label = "Freitext / Mediennotiz",
+                        saveLabel = "Freitext speichern",
+                        minLines = 2,
+                        readOnly = readOnly
+                    ) { saveField("free_text", it) }
+                    media.forEach { attachment ->
+                        MediaAccessLink(
+                            MediaAccessItem.Inspection(attachment),
+                            "Anlage: ${attachment.fileName}"
+                        ) { onOpenMedia(attachment) }
+                    }
+                    val showFollowUp = when (presentation.followUp) {
+                        FollowUpPresentation.HIDDEN -> false
+                        FollowUpPresentation.INLINE -> true
+                        FollowUpPresentation.INLINE_WHEN_DEVIATION ->
+                            value in listOf("Abweichung", "Nicht prüfbar")
+                    }
+                    if (showFollowUp) {
+                        listOf(
+                            "finding" to "Tatsächliche Feststellung",
+                            "operator_statement" to "Betreiberangabe",
+                            "evidence" to "Nachweis / Fundstelle",
+                            "action_required" to "Weiterer Handlungs- oder Prüfbedarf",
+                            "responsible_person" to "Verantwortliche Person",
+                            "due_date" to "Frist"
+                        ).forEach { (field, label) ->
+                            val savedValue = fieldValue(field)
+                            AnswerTextField(question.id, field, savedValue, label, "$label speichern", readOnly) {
+                                saveField(field, it)
+                            }
+                        }
+                        val savedAssessment = fieldValue("assessment")
+                        if (readOnly) {
+                            Text("Vorläufige Einordnung: ${savedAssessment.ifBlank { "Nicht angegeben" }}")
+                        } else {
+                            ChoiceField(
+                                "Vorläufige Einordnung",
+                                listOf("Abweichung", "Erhebliche Abweichung", "Sofortiger Prüfbedarf"),
+                                savedAssessment
+                            ) { saveField("assessment", it) }
                         }
                     }
                 }
-                "dropdown" -> if (readOnly) {
-                    Text("Antwort: $value")
-                } else {
-                    ChoiceField("Antwort", options, value) { saveField("answer", it) }
-                }
-                "checkbox" -> Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
-                        value = checked,
-                        enabled = !readOnly,
-                        role = Role.Checkbox,
-                        onValueChange = { onSave("answer", Json.encodeToString(it)) }
-                    ),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(checked = checked, onCheckedChange = null, enabled = !readOnly)
-                    Text("Ja")
-                }
-                "checkbox_group" -> options.forEach { option ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
-                            value = option in selectedOptions,
-                            enabled = !readOnly,
-                            role = Role.Checkbox,
-                            onValueChange = { selected ->
-                                val updated = if (selected) selectedOptions + option else selectedOptions - option
-                                onSave("answer", Json.encodeToString(updated.toList()))
-                            }
-                        ),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(checked = option in selectedOptions, onCheckedChange = null, enabled = !readOnly)
-                        Text(option)
-                    }
-                }
-                "date" -> TextButton(enabled = !readOnly, onClick = { editTemporal(true) }) {
-                    Text(value.ifBlank { "Datum auswählen" })
-                }
-                "time" -> TextButton(enabled = !readOnly, onClick = { editTemporal(false) }) {
-                    Text(value.ifBlank { "Uhrzeit auswählen" })
-                }
-                "media_collection" -> Unit
-                "media_reference", "location" -> {
-                    val label = if (type == "media_reference") "Medienreferenz" else "Ort / Koordinaten"
-                    AnswerTextField(question.id, "answer", value, label, "Antwort speichern", readOnly) {
-                        saveField("answer", it)
-                    }
-                }
-                else -> {
-                    AnswerTextField(
-                        questionId = question.id,
-                        fieldId = "answer",
-                        initialValue = value,
-                        label = when (type) {
-                            "integer" -> "Ganzzahl"
-                            "textarea" -> "Antwort / Freitext"
-                            else -> "Antwort"
-                        },
-                        saveLabel = "Antwort speichern",
-                        readOnly = readOnly,
-                        minLines = if (type == "textarea") 3 else 1,
-                        keyboardOptions = if (type == "integer") KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default
-                    ) { saveField("answer", it) }
-                    if (type == "integer" && value.isNotBlank() && value.toLongOrNull() == null) {
-                        Text("Bitte eine gültige Ganzzahl eingeben.", color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-            if (!compact) {
-                MediaActions(
-                    onPhoto, onVideo, onVoice, onDocument,
-                    actions = presentation.mediaActions,
-                    recording = recording,
-                    enabled = !readOnly,
-                    voiceEnabled = voiceEnabled
-                )
-            }
-            AnswerTextField(
-                questionId = question.id,
-                fieldId = "free_text",
-                initialValue = freeText,
-                label = "Freitext / Mediennotiz",
-                saveLabel = "Freitext speichern",
-                minLines = 2,
-                readOnly = readOnly
-            ) { saveField("free_text", it) }
-            media.forEach { attachment ->
-                val item = MediaAccessItem.Inspection(attachment)
-                MediaAccessLink(item, "Anlage: ${attachment.fileName}") { onOpenMedia(attachment) }
-            }
-            val showFollowUp = when (presentation.followUp) {
-                FollowUpPresentation.HIDDEN -> false
-                FollowUpPresentation.INLINE -> true
-                FollowUpPresentation.INLINE_WHEN_DEVIATION ->
-                    value in listOf("Abweichung", "Nicht prüfbar")
-            }
-            if (showFollowUp) {
-                listOf(
-                    "finding" to "Tatsächliche Feststellung",
-                    "operator_statement" to "Betreiberangabe",
-                    "evidence" to "Nachweis / Fundstelle",
-                    "action_required" to "Weiterer Handlungs- oder Prüfbedarf",
-                    "responsible_person" to "Verantwortliche Person",
-                    "due_date" to "Frist"
-                ).forEach { (field, label) ->
-                    val fieldValue = fieldValue(field)
-                    AnswerTextField(question.id, field, fieldValue, label, "$label speichern", readOnly) {
-                        saveField(field, it)
-                    }
-                }
-                val savedAssessment = fieldValue("assessment")
-                if (readOnly) Text("Vorläufige Einordnung: $savedAssessment")
-                else ChoiceField(
-                    "Vorläufige Einordnung",
-                    listOf("Abweichung", "Erhebliche Abweichung", "Sofortiger Prüfbedarf"),
-                    savedAssessment
-                ) { saveField("assessment", it) }
-            }
             }
             drafts.filterValues { it.status == AnswerSaveStatus.FAILED }.forEach { (field, draft) ->
                 val label = when (field) {
@@ -1442,6 +1325,192 @@ private fun QuestionCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun QuestionAnswerControl(
+    question: Question,
+    type: String,
+    options: List<String>,
+    value: String,
+    selectedOptions: Set<String>,
+    segmented: Boolean,
+    readOnly: Boolean,
+    compact: Boolean,
+    onSingleSelect: (String) -> Unit,
+    onMultipleSelect: (Set<String>) -> Unit,
+    onBooleanSelect: (Boolean) -> Unit,
+    onDate: () -> Unit,
+    onTime: () -> Unit
+) {
+    when (type) {
+        "radio" -> {
+            if (segmented) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    options.forEach { option ->
+                        val selected = value == option
+                        Surface(
+                            modifier = Modifier.heightIn(min = 48.dp).selectable(
+                                selected = selected,
+                                enabled = !readOnly,
+                                role = Role.RadioButton,
+                                onClick = { onSingleSelect(option) }
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.secondary
+                                    else MaterialTheme.colorScheme.outline
+                            )
+                        ) {
+                            Box(
+                                Modifier.padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(option)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(Modifier.selectableGroup()) {
+                    options.forEach { option ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
+                                selected = value == option,
+                                enabled = !readOnly,
+                                role = Role.RadioButton,
+                                onClick = { onSingleSelect(option) }
+                            ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = value == option,
+                                onClick = null,
+                                enabled = !readOnly
+                            )
+                            Text(option, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+        "checkbox_group" -> {
+            if (segmented) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    options.forEach { option ->
+                        val selected = option in selectedOptions
+                        FilterChip(
+                            selected = selected,
+                            enabled = !readOnly,
+                            onClick = {
+                                onMultipleSelect(
+                                    if (selected) selectedOptions - option else selectedOptions + option
+                                )
+                            },
+                            label = { Text(option) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+            } else {
+                Column {
+                    options.forEach { option ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                                value = option in selectedOptions,
+                                enabled = !readOnly,
+                                role = Role.Checkbox,
+                                onValueChange = { selected ->
+                                    onMultipleSelect(
+                                        if (selected) selectedOptions + option else selectedOptions - option
+                                    )
+                                }
+                            ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = option in selectedOptions,
+                                onCheckedChange = null,
+                                enabled = !readOnly
+                            )
+                            Text(option, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+        "dropdown" -> if (readOnly) {
+            Text(value.ifBlank { "Keine Antwort" })
+        } else {
+            ChoiceField("Antwort", options, value, onSelect = onSingleSelect)
+        }
+        "checkbox" -> Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                value = value == "true",
+                enabled = !readOnly,
+                role = Role.Checkbox,
+                onValueChange = onBooleanSelect
+            ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(checked = value == "true", onCheckedChange = null, enabled = !readOnly)
+            Text("Ja")
+        }
+        "date" -> if (readOnly) {
+            Text(value.ifBlank { "Nicht angegeben" })
+        } else {
+            TextButton(onClick = onDate) { Text(value.ifBlank { "Datum auswählen" }) }
+        }
+        "time" -> if (readOnly) {
+            Text(value.ifBlank { "Nicht angegeben" })
+        } else {
+            TextButton(onClick = onTime) { Text(value.ifBlank { "Uhrzeit auswählen" }) }
+        }
+        "media_collection" -> Text(
+            if (compact) "Medien über die Aktionsleiste ergänzen" else "Medien und Dateien über die Aktionsleiste ergänzen",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        "media_reference", "location" -> AnswerTextField(
+            questionId = question.id,
+            fieldId = "answer",
+            initialValue = value,
+            label = if (type == "media_reference") "Medienreferenz" else "Ort / Koordinaten",
+            saveLabel = "Antwort speichern",
+            readOnly = readOnly,
+            onSave = onSingleSelect
+        )
+        else -> AnswerTextField(
+            questionId = question.id,
+            fieldId = "answer",
+            initialValue = value,
+            label = when (type) {
+                "integer" -> "Ganzzahl"
+                "textarea" -> "Antwort / Freitext"
+                else -> "Antwort"
+            },
+            saveLabel = "Antwort speichern",
+            readOnly = readOnly,
+            minLines = if (type == "textarea") if (compact) 2 else 3 else 1,
+            keyboardOptions = if (type == "integer") {
+                KeyboardOptions(keyboardType = KeyboardType.Number)
+            } else {
+                KeyboardOptions.Default
+            },
+            onSave = onSingleSelect
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun CompactMediaActions(
     onPhoto: () -> Unit,
     onVideo: () -> Unit,
@@ -1452,7 +1521,10 @@ private fun CompactMediaActions(
     enabled: Boolean,
     voiceEnabled: Boolean
 ) {
-    FlowRow {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         @Composable fun Action(label: String, icon: Int, active: Boolean, click: () -> Unit) {
             IconButton(onClick = click, enabled = active) {
                 Icon(painterResource(icon), contentDescription = label)
@@ -1464,52 +1536,6 @@ private fun CompactMediaActions(
             Action(if (recording) "Aufnahme stoppen" else "Sprachnotiz aufnehmen", R.drawable.ic_action_audio, voiceEnabled, onVoice)
         }
         if (MediaActionPresentation.DOCUMENT in actions) Action("Datei hinzufügen", R.drawable.ic_action_file, enabled, onDocument)
-    }
-}
-
-@Composable
-private fun MediaActions(
-    onPhoto: () -> Unit,
-    onVideo: () -> Unit,
-    onVoice: () -> Unit,
-    onDocument: () -> Unit,
-    actions: Set<MediaActionPresentation>,
-    recording: Boolean = false,
-    enabled: Boolean = true,
-    voiceEnabled: Boolean = enabled || recording
-) {
-    Column {
-        if (actions.isNotEmpty()) {
-            Text("Medien und Dateien")
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (MediaActionPresentation.PHOTO in actions) {
-                    MediaActionButton("Foto", R.drawable.ic_action_photo, enabled, onPhoto)
-                }
-                if (MediaActionPresentation.VIDEO in actions) {
-                    MediaActionButton("Video", R.drawable.ic_action_video, enabled, onVideo)
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (MediaActionPresentation.VOICE in actions) {
-                    MediaActionButton(
-                        if (recording) "Aufnahme stoppen" else "Sprachnotiz",
-                        R.drawable.ic_action_audio, voiceEnabled, onVoice
-                    )
-                }
-                if (MediaActionPresentation.DOCUMENT in actions) {
-                    MediaActionButton("Datei", R.drawable.ic_action_file, enabled, onDocument)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MediaActionButton(label: String, icon: Int, enabled: Boolean, onClick: () -> Unit) {
-    TextButton(enabled = enabled, onClick = onClick) {
-        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.size(6.dp))
-        Text(label)
     }
 }
 

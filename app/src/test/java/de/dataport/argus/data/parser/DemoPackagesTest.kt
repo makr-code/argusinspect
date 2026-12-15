@@ -42,8 +42,8 @@ class DemoPackagesTest {
     fun workingDemoDefinesReviewCheckboxesWithoutPrefilledAnswers() {
         val pkg = PackageParser().readZip(ByteArrayInputStream(archive("demo_working")))
         assertEquals("argus_demo_working", pkg.packageId)
-        assertEquals("1.1", pkg.packageVersion)
-        assertEquals("1.1", pkg.checklistVersion)
+        assertEquals("1.2", pkg.packageVersion)
+        assertEquals("1.2", pkg.checklistVersion)
         assertEquals("reviewed", pkg.presentation.inspection.reviewFieldId)
         assertEquals(2, pkg.sections.size)
         val questions = pkg.sections.flatMap { it.questions }.associateBy { it.id }

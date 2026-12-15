@@ -141,7 +141,7 @@ data class ResolvedQuestionPresentation(
 
 fun ChecklistPackage.presentationPlan(): InspectionPresentationPlan {
     val sectionDefaults = ResolvedSectionPresentation(
-        container = presentation.sectionDefaults.container ?: PresentationContainer.CARD,
+        container = presentation.sectionDefaults.container ?: PresentationContainer.PLAIN,
         initiallyExpanded = presentation.sectionDefaults.initiallyExpanded
             ?: presentation.inspection.sectionDefaultExpanded,
         summaryFields = presentation.sectionDefaults.summaryFields
