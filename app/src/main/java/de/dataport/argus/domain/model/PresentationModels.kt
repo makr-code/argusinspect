@@ -20,6 +20,12 @@ enum class PresentationContainer {
 }
 
 @Serializable
+enum class QuestionLayout {
+    EXPANDED,
+    COMPACT
+}
+
+@Serializable
 enum class DisclosurePresentation {
     HIDDEN,
     COLLAPSIBLE,
@@ -81,7 +87,8 @@ data class PresentationDefinition(
 @Serializable
 data class InspectionPresentationDefinition(
     val sectionLayout: SectionLayout = SectionLayout.ACCORDION,
-    val sectionDefaultExpanded: Boolean = false
+    val sectionDefaultExpanded: Boolean = false,
+    val reviewFieldId: String? = null
 )
 
 @Serializable
@@ -97,6 +104,7 @@ data class SectionPresentationRule(
 @Serializable
 data class QuestionPresentationRule(
     val container: PresentationContainer? = null,
+    val layout: QuestionLayout? = null,
     val authorityData: DisclosurePresentation? = null,
     val legalReferences: DisclosurePresentation? = null,
     val followUp: FollowUpPresentation? = null,
@@ -122,6 +130,7 @@ data class ResolvedSectionPresentation(
 
 data class ResolvedQuestionPresentation(
     val container: PresentationContainer,
+    val layout: QuestionLayout = QuestionLayout.EXPANDED,
     val authorityData: DisclosurePresentation,
     val legalReferences: DisclosurePresentation,
     val followUp: FollowUpPresentation,
@@ -151,6 +160,7 @@ fun ChecklistPackage.presentationPlan(): InspectionPresentationPlan {
     )
     val questionDefaults = ResolvedQuestionPresentation(
         container = presentation.questionDefaults.container ?: PresentationContainer.CARD,
+        layout = presentation.questionDefaults.layout ?: QuestionLayout.EXPANDED,
         authorityData = presentation.questionDefaults.authorityData ?: DisclosurePresentation.COLLAPSIBLE,
         legalReferences = presentation.questionDefaults.legalReferences ?: DisclosurePresentation.COLLAPSIBLE,
         followUp = presentation.questionDefaults.followUp ?: FollowUpPresentation.INLINE_WHEN_DEVIATION,
@@ -179,6 +189,7 @@ fun ChecklistPackage.presentationPlan(): InspectionPresentationPlan {
             val override = presentation.questionOverrides[question.id]
             question.id to ResolvedQuestionPresentation(
                 container = override?.container ?: questionDefaults.container,
+                layout = override?.layout ?: questionDefaults.layout,
                 authorityData = override?.authorityData ?: questionDefaults.authorityData,
                 legalReferences = override?.legalReferences ?: questionDefaults.legalReferences,
                 followUp = override?.followUp ?: questionDefaults.followUp,

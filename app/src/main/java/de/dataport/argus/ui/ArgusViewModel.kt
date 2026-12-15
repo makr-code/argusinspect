@@ -92,7 +92,8 @@ class ArgusViewModel @Inject constructor(
     private val mutableMessage = MutableStateFlow<String?>(null)
     val message = mutableMessage.asStateFlow()
     private val actionMutex = Mutex()
-    private val unsavedAnswers = mutableSetOf<Triple<String, String, String>>()
+    private val mutableAnswerDrafts = MutableStateFlow<Map<AnswerKey, AnswerDraft>>(emptyMap())
+    internal val answerDrafts = mutableAnswerDrafts.asStateFlow()
     private val mutableSummaryDraft = MutableStateFlow<SummaryDraft?>(null)
     val summaryDraft = mutableSummaryDraft.asStateFlow()
     private val mutableSummaryBusy = MutableStateFlow(false)
@@ -174,7 +175,10 @@ class ArgusViewModel @Inject constructor(
         if (!mutableSummaryBusy.value) selectedId.value?.let { loadSummary(it) }
     }
     fun importZip(uri: Uri) = runAction { repository.importZip(uri); mutableMessage.value = "Paket importiert." }
-    fun importDemo() = runAction { repository.importDemo(); mutableMessage.value = "Demo-Paket importiert." }
+    fun importDemo(working: Boolean = false) = runAction {
+        repository.importDemo(working)
+        mutableMessage.value = "Demo-Paket importiert."
+    }
 
     fun start(pkg: ChecklistPackage, data: InspectionStartData, onStarted: () -> Unit) = runAction {
         val now = Instant.now().toString()
@@ -203,8 +207,10 @@ class ArgusViewModel @Inject constructor(
 
     fun saveResponseValue(sectionId: String, questionId: String, fieldId: String, valueJson: String) {
         val id = selectedId.value ?: return
+        val key = AnswerKey(id, questionId, fieldId)
+        mutableAnswerDrafts.value = mutableAnswerDrafts.value.beginAnswerSave(key, valueJson)
+        val revision = mutableAnswerDrafts.value.getValue(key).revision
         runAction {
-            val key = Triple(id, questionId, fieldId)
             try {
                 try {
                     Json.parseToJsonElement(valueJson)
@@ -216,11 +222,11 @@ class ArgusViewModel @Inject constructor(
                     UUID.randomUUID().toString(), id, sectionId, "", questionId, fieldId,
                     valueJson, now, now
                 ))
-                unsavedAnswers.remove(key)
+                mutableAnswerDrafts.value = mutableAnswerDrafts.value.finishAnswerSave(key, revision, true)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                unsavedAnswers.add(key)
+                mutableAnswerDrafts.value = mutableAnswerDrafts.value.finishAnswerSave(key, revision, false)
                 throw e
             }
         }
@@ -252,8 +258,8 @@ class ArgusViewModel @Inject constructor(
     fun confirmSection(sectionId: String, incomplete: Boolean, expectedWarnings: List<String>) {
         val id = selectedId.value ?: return
         runAction {
-            check(unsavedAnswers.none { it.first == id }) {
-                "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
+            check(!mutableAnswerDrafts.value.hasUnsavedAnswers(id)) {
+                "Eingaben werden noch gespeichert oder konnten nicht gespeichert werden. Bitte warten oder erneut speichern."
             }
             dao.confirmInspectionSection(
                 SectionProgressEntity(id, sectionId, if (incomplete) "unvollstaendig" else "bearbeitet"),
@@ -311,8 +317,8 @@ class ArgusViewModel @Inject constructor(
                 "Der Entwurf ist nicht mehr ausgewählt."
             }
             require(draft.assessment.isNotBlank()) { "Bitte eine Gesamtbewertung auswählen." }
-            check(unsavedAnswers.none { it.first == id }) {
-                "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
+            check(!mutableAnswerDrafts.value.hasUnsavedAnswers(id)) {
+                "Eingaben werden noch gespeichert oder konnten nicht gespeichert werden. Bitte warten oder erneut speichern."
             }
             persistSummary(draft)
             val review = dao.reviewCompletion(id, draft.assessment, draft.followUp)
@@ -338,8 +344,8 @@ class ArgusViewModel @Inject constructor(
                     !draft.dirty && draft.assessment == review.assessment && draft.followUp == review.followUp) {
                     "Der Entwurf wurde geändert. Bitte den Abschluss erneut prüfen."
                 }
-                check(unsavedAnswers.none { it.first == id }) {
-                    "Antworten konnten nicht gespeichert werden. Bitte erneut speichern."
+                check(!mutableAnswerDrafts.value.hasUnsavedAnswers(id)) {
+                    "Eingaben werden noch gespeichert oder konnten nicht gespeichert werden. Bitte warten oder erneut speichern."
                 }
                 dao.completeInspection(id, draft.assessment, draft.followUp, Instant.now().toString(), review)
             } finally {

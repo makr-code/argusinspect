@@ -44,7 +44,7 @@ class MeasureUpdateParserTest {
         listOf(
             valid.replace("CONTINUED", "UNKNOWN"),
             valid.replace("2026-12-14T10:20:00+01:00", "gestern"),
-            valid + "\n" + valid.lines().drop(2).joinToString("\n  ")
+            valid + "\n" + valid.lines().drop(2).joinToString("\n")
         ).forEach {
             assertThrows(PackageImportException::class.java) { parser.parse(it) }
         }

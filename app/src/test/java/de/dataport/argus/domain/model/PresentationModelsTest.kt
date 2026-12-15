@@ -22,7 +22,10 @@ class PresentationModelsTest {
                 Section(
                     "A",
                     "Abschnitt A",
-                    listOf(Question("q1", "Frage", responseSchema = "text"))
+                    listOf(
+                        Question("q1", "Frage", responseSchema = "text"),
+                        Question("q2", "Weitere Frage", responseSchema = "text")
+                    )
                 )
             ),
             schemas = mapOf("text" to FieldSchema("text")),
@@ -41,11 +44,13 @@ class PresentationModelsTest {
                 ),
                 questionDefaults = QuestionPresentationRule(
                     authorityData = DisclosurePresentation.COLLAPSIBLE,
+                    layout = QuestionLayout.COMPACT,
                     mediaActions = listOf(MediaActionPresentation.DOCUMENT)
                 ),
                 questionOverrides = mapOf(
                     "q1" to QuestionPresentationRule(
                         authorityData = DisclosurePresentation.EXPANDED,
+                        layout = QuestionLayout.EXPANDED,
                         priority = PresentationPriority.HIGH
                     )
                 )
@@ -66,6 +71,13 @@ class PresentationModelsTest {
         assertEquals(DisclosurePresentation.EXPANDED, plan.questions.getValue("q1").authorityData)
         assertEquals(setOf(MediaActionPresentation.DOCUMENT), plan.questions.getValue("q1").mediaActions)
         assertEquals(PresentationPriority.HIGH, plan.questions.getValue("q1").priority)
+        assertEquals(QuestionLayout.EXPANDED, plan.questions.getValue("q1").layout)
+        assertEquals(QuestionLayout.COMPACT, plan.questions.getValue("q2").layout)
+        assertEquals(
+            QuestionLayout.EXPANDED,
+            packageModel.copy(presentation = defaultPresentationDefinition())
+                .presentationPlan().questions.getValue("q1").layout
+        )
     }
 
     @Test

@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Original ARGUS mark: an overview eye with a verified inspection at its centre.
+         All artwork stays inside the adaptive icon's central 66dp safe zone. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M26,54 C40,28 68,28 82,54 C68,80 40,80 26,54 Z M32,54 C43,35 65,35 76,54 C65,73 43,73 32,54 Z" />
+    <path
+        android:fillColor="#62D6C5"
+        android:pathData="M54,43 A11,11 0,1 1,54,65 A11,11 0,1 1,54,43 Z" />
+    <path
+        android:fillColor="@color/ic_launcher_background"
+        android:pathData="M46,54 L49,51 L53,55 L59,48 L62,51 L53,61 Z" />
+</vector>

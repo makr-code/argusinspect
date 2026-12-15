@@ -26,9 +26,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /**
- * Writes a data export, not an importable Argus package. The ZIP contains inspection.sql
- * (a SQLite script creating export tables) and numbered media/ entries. Original YAML,
- * package media and files outside the selected inspection are not exported.
+ * Writes a sealed, importable inspection package based on the canonical source ZIP.
+ * The exported package is unencrypted and must be protected from unauthorized access.
  *
  * DAO reads are separate snapshots, not a transaction: callers should prevent concurrent
  * edits while exporting. The archive is staged before copying to [output], so source,

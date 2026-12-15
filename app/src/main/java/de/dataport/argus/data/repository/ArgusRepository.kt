@@ -52,12 +52,12 @@ class ArgusRepository @Inject constructor(
         }
     }
 
-    suspend fun importDemo() = withContext(Dispatchers.IO) {
+    suspend fun importDemo(working: Boolean = false) = withContext(Dispatchers.IO) {
         val stagedArchive = File(context.cacheDir, "demo-package-${UUID.randomUUID()}.zip")
         try {
             val bytes = ByteArrayOutputStream().use { archive ->
                 ZipOutputStream(archive).use { zip ->
-                    addAssetTree(zip, "demo_package", "")
+                    addAssetTree(zip, if (working) "demo_working" else "demo_package", "")
                 }
                 archive.toByteArray()
             }

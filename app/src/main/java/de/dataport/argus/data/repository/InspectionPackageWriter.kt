@@ -28,10 +28,19 @@ import kotlinx.serialization.json.Json
 import org.snakeyaml.engine.v2.api.Load
 import org.snakeyaml.engine.v2.api.LoadSettings
 
-class InspectionPackageWriter @Inject constructor(
-    @ApplicationContext private val context: Context,
+class InspectionPackageWriter private constructor(
+    private val cacheDirectory: () -> File,
+    private val filesDirectory: () -> File,
     private val parser: PackageParser
 ) {
+    @Inject constructor(
+        @ApplicationContext context: Context,
+        parser: PackageParser
+    ) : this({ context.cacheDir }, { context.filesDir }, parser)
+
+    internal constructor(cacheDirectory: File, filesDirectory: File, parser: PackageParser) :
+        this({ cacheDirectory }, { filesDirectory }, parser)
+
     suspend fun write(
         inspection: InspectionEntity,
         sourcePackage: ChecklistPackageEntity,
@@ -117,7 +126,7 @@ class InspectionPackageWriter @Inject constructor(
             "Sealed inspection package is too large"
         }
 
-        val staged = File.createTempFile("inspection-package-", ".zip", context.cacheDir)
+        val staged = File.createTempFile("inspection-package-", ".zip", cacheDirectory())
         try {
             ZipOutputStream(staged.outputStream()).use { zip ->
                 val checksumsByPath = linkedMapOf<String, String>()
@@ -202,7 +211,7 @@ class InspectionPackageWriter @Inject constructor(
     private fun openMedia(path: String, inspectionId: String): InputStream {
         val uri = android.net.Uri.parse(path)
         require(uri.scheme == null || uri.scheme == "file") { "Unsupported media URI" }
-        val root = File(context.filesDir, "media").canonicalFile
+        val root = File(filesDirectory(), "media").canonicalFile
         val directory = File(root, inspectionId).canonicalFile
         require(directory.parentFile == root && directory.name == inspectionId) {
             "Invalid inspection media directory"

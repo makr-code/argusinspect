@@ -1,0 +1,19 @@
+schemas:
+  assessment:
+    type: radio
+    options: [Erfüllt, Abweichung, Nicht prüfbar, Nicht anwendbar]
+  text:
+    type: textarea
+  documents:
+    type: checkbox_group
+    options: [Genehmigung, Prüfberichte, Betriebsbuch, Wartungsplan]
+  confirmation:
+    type: checkbox
+  inspected_areas:
+    type: checkbox_group
+    options:
+      - Lager für wassergefährdende Stoffe
+      - Produktions- und Betriebsbereiche
+      - Abfalllager und Entsorgungsbereiche
+      - Sicherheitseinrichtungen und Fluchtwege
+      - Technische Anlagen und Nebenanlagen

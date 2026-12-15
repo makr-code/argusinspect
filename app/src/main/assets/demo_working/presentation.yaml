@@ -1,0 +1,8 @@
+schema_version: "1.0"
+inspection:
+  section_layout: accordion
+  review_field_id: reviewed
+questions:
+  defaults:
+    layout: compact
+    media_actions: [photo, video, document, voice]

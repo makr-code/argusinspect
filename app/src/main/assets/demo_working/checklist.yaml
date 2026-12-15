@@ -1,0 +1,29 @@
+checklist_id: argus_demo_working
+checklist_version: "1.1"
+sections:
+  - id: organisation
+    title: Organisation
+    questions:
+      - id: contact
+        question: Ist eine verantwortliche Person vor Ort benannt?
+        response_schema: assessment
+        required: true
+      - id: documents
+        question: Welche Unterlagen wurden eingesehen?
+        response_schema: documents
+      - id: briefing
+        question: Hat eine Sicherheitsunterweisung stattgefunden?
+        response_schema: confirmation
+  - id: facility
+    title: Anlagenbegehung
+    questions:
+      - id: safety
+        question: Sind die Sicherheitseinrichtungen zugänglich?
+        response_schema: assessment
+        required: true
+      - id: observations
+        question: Welche Beobachtungen wurden dokumentiert?
+        response_schema: text
+      - id: inspected_areas
+        question: Welche Anlagenbereiche wurden bei der Begehung geprüft?
+        response_schema: inspected_areas

@@ -35,7 +35,7 @@ class InspectionResultParser @Inject constructor() {
                 status = inspection.requiredString("status"),
                 startedAt = inspection.requiredString("started_at"),
                 completedAt = inspection.requiredString("completed_at"),
-                createdBy = inspection.requiredString("created_by"),
+                createdBy = inspection.requiredText("created_by"),
                 deviceId = inspection.requiredString("device_id"),
                 appVersion = inspection.requiredString("app_version"),
                 fileNumber = inspection.optionalString("file_number"),
@@ -81,7 +81,7 @@ class InspectionResultParser @Inject constructor() {
                     responsiblePerson = it.optionalString("responsible_person"),
                     dueDate = it.optionalString("due_date"),
                     createdAt = it.requiredString("created_at"),
-                    createdBy = it.requiredString("created_by")
+                    createdBy = it.requiredText("created_by")
                 )
             },
             sectionProgress = root.objects("section_progress").map {
@@ -105,7 +105,7 @@ class InspectionResultParser @Inject constructor() {
                     fileName = it.requiredString("file_name"),
                     archivePath = it.requiredString("archive_path"),
                     capturedAt = it.requiredString("captured_at"),
-                    capturedBy = it.requiredString("captured_by"),
+                    capturedBy = it.requiredText("captured_by"),
                     deviceId = it.requiredString("device_id"),
                     checksum = it.requiredString("checksum"),
                     storageReference = it.optionalString("storage_reference")
@@ -140,6 +140,10 @@ class InspectionResultParser @Inject constructor() {
     private fun Map<*, *>.requiredString(name: String): String =
         optionalNullableString(name)?.takeIf(String::isNotBlank)
             ?: throw PackageImportException("Inspection-Results-Eigenschaft '$name' fehlt oder ist leer.")
+
+    private fun Map<*, *>.requiredText(name: String): String =
+        optionalNullableString(name)
+            ?: throw PackageImportException("Inspection-Results-Eigenschaft '$name' fehlt oder ist null.")
 
     private fun Map<*, *>.optionalString(name: String): String = optionalNullableString(name).orEmpty()
 

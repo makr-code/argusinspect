@@ -29,11 +29,13 @@ import org.snakeyaml.engine.v2.api.LoadSettings
 class PackageImportException(message: String) : Exception(message)
 
 class PackageParser @Inject constructor(
-    private val presentationParser: PresentationParser = PresentationParser(),
-    private val sectionContextParser: SectionContextParser = SectionContextParser(),
-    private val measureUpdateParser: MeasureUpdateParser = MeasureUpdateParser(),
-    private val inspectionResultParser: InspectionResultParser = InspectionResultParser()
+    private val presentationParser: PresentationParser,
+    private val sectionContextParser: SectionContextParser,
+    private val measureUpdateParser: MeasureUpdateParser,
+    private val inspectionResultParser: InspectionResultParser
 ) {
+    constructor() : this(PresentationParser(), SectionContextParser(), MeasureUpdateParser(), InspectionResultParser())
+
     companion object {
         private const val MANIFEST_PATH = "manifest.yaml"
         private const val MAX_TEXT_FILE_SIZE = 2 * 1024 * 1024
@@ -438,6 +440,11 @@ class PackageParser @Inject constructor(
             if (sql.answers.any { it.questionId !in questions }) {
                 throw PackageImportException("Die SQL-Datei enthält Antworten zu unbekannten Prüfpunkten.")
             }
+            presentation.inspection.reviewFieldId?.let { fieldId ->
+                if (sql.answers.any { it.fieldId == fieldId && it.valueJson !in setOf("true", "false") }) {
+                    throw PackageImportException("Prüfstatus '$fieldId' muss ein Boolean sein.")
+                }
+            }
             val unknownSections = presentation.sectionOverrides.keys - sections.map { it.id }.toSet()
             if (unknownSections.isNotEmpty()) {
                 throw PackageImportException(
@@ -487,6 +494,14 @@ class PackageParser @Inject constructor(
             val inspectionResults = layout.inspectionResults
                 ?.let { inspectionResultParser.parse(files.getValue(it)) }
             validateInspectionResults(manifest, inspectionResults, sections, media, sql)
+            presentation.inspection.reviewFieldId?.let { fieldId ->
+                if (inspectionResults?.responses.orEmpty().any {
+                        it.fieldId == fieldId && it.valueJson !in setOf("true", "false")
+                    }
+                ) {
+                    throw PackageImportException("Prüfstatus '$fieldId' muss ein Boolean sein.")
+                }
+            }
             return ChecklistPackage(
                 packageId = sql.metadata.getValue("package_id"),
                 packageVersion = sql.metadata.getValue("package_version"),

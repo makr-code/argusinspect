@@ -86,6 +86,21 @@ class PackageParserTest {
     }
 
     @Test
+    fun reviewFieldUsesDeclaredBooleanValues() {
+        val presentation = files.getValue("ui_definition.yaml")
+            .replace("section_layout: accordion", "review_field_id: reviewed\n  section_layout: accordion")
+        val input = files + ("ui_definition.yaml" to presentation)
+        val sql = files.getValue("package_data.sql")
+        val response = "\nINSERT INTO package_answers (question_id, field_id, value_json) VALUES ('q1', 'reviewed', 'true');"
+        val parsed = parser.parse(input + ("package_data.sql" to (sql + response)))
+        assertEquals("reviewed", parsed.presentation.inspection.reviewFieldId)
+        assertEquals("true", parsed.packageAnswers.single { it.fieldId == "reviewed" }.valueJson)
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(input + ("package_data.sql" to (sql + response.replace("'true'", "'\"true\"'"))))
+        }
+    }
+
+    @Test
     fun rejectsLegacyManifestWithoutDeclarativePaths() {
         assertThrows(PackageImportException::class.java) {
             parser.parse(files + ("manifest.yaml" to "format_version: '1'"))

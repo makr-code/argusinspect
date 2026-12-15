@@ -1,0 +1,91 @@
+package de.dataport.argus.data.repository
+
+import de.dataport.argus.data.local.ChecklistPackageEntity
+import de.dataport.argus.data.local.DynamicFindingEntity
+import de.dataport.argus.data.local.InspectionEntity
+import de.dataport.argus.data.local.InspectionResponseEntity
+import de.dataport.argus.data.local.SectionProgressEntity
+import de.dataport.argus.data.parser.PackageParser
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class InspectionPackageWriterTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun completedInspectionRoundTripsReviewAndAnswersInSealedPackage() = runBlocking {
+        val assets = File("src/main/assets/demo_working")
+        check(assets.isDirectory)
+        val archive = temporaryFolder.newFile("source.zip")
+        ZipOutputStream(archive.outputStream()).use { zip ->
+            assets.walkTopDown().filter(File::isFile).forEach { file ->
+                zip.putNextEntry(ZipEntry(file.relativeTo(assets).invariantSeparatorsPath))
+                file.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+        val parser = PackageParser()
+        val source = archive.inputStream().use { parser.readZip(it) }
+        val hash = MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val pkg = ChecklistPackageEntity(
+            source.packageId, source.packageVersion, source.title, "2026-01-01T10:00:00Z",
+            Json.encodeToString(source), archive.absolutePath, hash
+        )
+        val inspection = InspectionEntity(
+            "inspection-1", source.packageId, source.packageVersion, source.checklistId,
+            source.checklistVersion, source.facilityId, "completed", "2026-01-01T10:00:00Z",
+            "2026-01-01T11:00:00Z", "", "device", "1.0", "pending",
+            "2026-01-01T11:00:00Z"
+        )
+        fun response(questionId: String, field: String, value: String) = InspectionResponseEntity(
+            "$questionId-$field", inspection.inspectionId, "organisation", "", questionId,
+            field, value, "2026-01-01T10:00:00Z", "2026-01-01T10:30:00Z"
+        )
+        val responses = listOf(
+            response("contact", "reviewed", "true"),
+            response("contact", "answer", "\"Erfüllt\""),
+            response("documents", "reviewed", "false"),
+            response("documents", "answer", "\"Unterlagen geprüft\"")
+        )
+        val output = ByteArrayOutputStream()
+        val finding = DynamicFindingEntity(
+            "finding-1", inspection.inspectionId, "organisation", "Sonstiges", "\"\"",
+            "Beobachtung", "", "", "", "\"\"", "", "", "2026-01-01T10:30:00Z", ""
+        )
+        InspectionPackageWriter(temporaryFolder.root, temporaryFolder.root, parser).write(
+            inspection, pkg, responses, listOf(finding),
+            listOf(SectionProgressEntity(inspection.inspectionId, "organisation", "in_bearbeitung")),
+            emptyList(), output
+        )
+
+        val imported = parser.readZip(ByteArrayInputStream(output.toByteArray()))
+        assertEquals("sealed", imported.inspectionStatus)
+        assertEquals(inspection.inspectionId, imported.packageId)
+        assertNotEquals(source.packageId, imported.packageId)
+        assertEquals("reviewed", imported.presentation.inspection.reviewFieldId)
+        val expected = responses.associate { (it.questionId to it.fieldId) to it.valueJson }
+        assertEquals(expected, imported.packageAnswers.associate { (it.questionId to it.fieldId) to it.valueJson })
+        val results = requireNotNull(imported.inspectionResults)
+        assertEquals("", results.inspection.createdBy)
+        assertEquals("", results.findings.single().createdBy)
+        assertEquals(expected, results.responses.associate { (it.questionId to it.fieldId) to it.valueJson })
+        assertEquals("in_bearbeitung", results.sectionProgress.single().status)
+        assertTrue(imported.packagedMedia.isEmpty())
+        assertEquals(hash, MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) })
+    }
+}

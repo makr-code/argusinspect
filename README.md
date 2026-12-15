@@ -30,6 +30,9 @@ Mindestens Android 8.0 (API 26) ist erforderlich.
 - `sync`: vorbereiteter WorkManager-Worker; die Fake-Synchronisation überträgt keine Daten.
 - `app/src/main/assets/demo_package`: importierbares Beispielpaket mit vorausgefüllten Prüfergebnissen,
   Abweichungsdetails und synthetischen Anlagenfotos zum direkten Ausprobieren.
+- `app/src/main/assets/demo_working`: eigenständiges, bearbeitbares Demo-Paket mit zwei Abschnitten,
+  kompakten Prüfkarten und konfigurierten Prüfpunkt-Checkboxen. Es enthält Einfachauswahl, kurze
+  und längere Mehrfachauswahl, eine fachliche Checkbox und Freitext; die Antworten sind zunächst leer.
 
 `manifest.yaml` ist der Einstiegspunkt des transportablen Paketcontainers. Ab Format `2` referenziert
 das Manifest unter `structure`, `presentation` und `storage` sämtliche Vertragsdateien sowie den
@@ -42,6 +45,10 @@ Historie aus `ARGUS_INS_2025_0011`, einen Vorbereitungsauftrag für `b03_registe
 2026-Ergebnis, das nur die aktuelle Inspektionsakte befüllt. Die historische Maßnahme bleibt im
 Demo unverändert mit ihrem damaligen Status `open`; der 2026-Nachweis ist kein Überschreiben der
 2025-Akte.
+Die abgeschlossene Demo-Akte bleibt unverändert; für eine neue Kontrolle kann stattdessen das
+bearbeitbare Demo-Paket separat importiert werden. Bereits importierte Paketversionen werden nicht
+überschrieben. Die aktualisierte bearbeitbare Demo trägt Paket- und Checklistenfassung `1.1` und kann
+neben der bisherigen Fassung `1.0` importiert werden.
 
 Zugelassen sind JPEG, PNG, WebP, HEIC, MP4, MOV, M4A, MP3, WAV, OGG, PDF, TXT und CSV. Die YAML-Dateien
 können in beliebigen sicheren Unterordnern liegen. Nicht referenzierte Dateien müssen sich innerhalb
@@ -59,6 +66,50 @@ einklappbare Behördendaten und Rechtsbezüge, Folgefelder, Medienaktionen sowie
 Abschnitts- und Prüfpunkt-Overrides werden gegen die IDs der Checkliste validiert. Die Oberfläche
 übersetzt die YAML-Regeln in einen unveränderlichen Renderplan; fachliche Ergebnisse und
 Medienreferenzen werden nicht durch Präsentationsregeln verändert.
+
+Die Kontrolle bietet eine appverwaltete Abschnittsnavigation: Auf schmalen Fenstern öffnet
+die Menüschaltfläche einen Drawer, ab 840 dp steht die Navigation dauerhaft neben dem Inhalt.
+Ein Abschnittseintrag springt zum entsprechenden Abschnitt und öffnet ihn bei Bedarf. Aufbau,
+Reihenfolge und Darstellungsregeln der Prüfpunkte bleiben paketdefiniert. Die angezeigten
+Abschnittseinträge markieren den aktuell sichtbaren Abschnitt; beim Scrollen wird die Markierung
+entsprechend aktualisiert. Außerhalb der Abschnitte ist kein Eintrag markiert. Die angezeigten
+Abschnittsstatus sind die vorhandenen Bearbeitungsstatus und keine Aussage über die fachliche
+Konformität. Pakete können unter `inspection.review_field_id` im Präsentationsvertrag eine
+zusätzliche Checkbox „Prüfpunkt bearbeitet“ aktivieren. Der deklarierte Feldname speichert einen
+Boolean getrennt von der fachlichen Antwort in den paketdefinierten Antwortdaten. Ein Häkchen
+bestätigt weder Konformität noch Pflichtangaben; vorhandene Pakete ohne diese Deklaration bleiben
+unverändert. In der Sidebar wird die Anzahl abgehakter Prüfpunkte pro Abschnitt angezeigt.
+Bei Einfach- und Mehrfachauswahl sowie Checkboxen ist die gesamte beschriftete Zeile bedienbar;
+die Auswahl wird für Bedienungshilfen als Radio- beziehungsweise Checkbox-Element bereitgestellt.
+Eingaben werden während der Bearbeitung automatisch gespeichert. Der zuletzt eingegebene Wert bleibt
+auch beim Einklappen eines Abschnitts und bei einer verzögerten Speicherung sichtbar. Schlägt das
+Speichern fehl, kann die betroffene Eingabe am Prüfpunkt erneut gespeichert werden; bis dahin sind
+Abschnittsbestätigung und Abschluss gesperrt. Noch nicht gespeicherte Eingaben liegen nur im
+Arbeitsspeicher und können beim Beenden des App-Prozesses verloren gehen.
+
+Der Feldname darf nicht mit vorhandenen fachlichen Antwortfeldern kollidieren. Beispiel:
+
+```yaml
+inspection:
+  review_field_id: reviewed
+```
+
+Prüfpunkte können über `questions.defaults.layout: compact` kompakt dargestellt werden;
+ein `questions.overrides.<Prüfpunkt-ID>.layout` überschreibt die Vorgabe. Ohne Angabe bleibt
+`expanded` das bisherige Layout. Kompakte Karten zeigen kurze Auswahloptionen und konfigurierte
+Medienaktionen direkt; weitere Eingaben und Anhänge stehen unter „Details“. Pflichtwarnungen,
+Speicherfehler und vorhandene Anhänge bleiben auch bei geschlossenen Details sichtbar.
+
+Die lokale Kontrollübersicht bietet Suche nach Aktenzeichen, Kontroll- oder Paket-ID, Paketname,
+Anlage und Ort sowie Filter für laufende, abgeschlossene und nicht synchronisierte Kontrollen.
+Die Startseitenaktionen öffnen jeweils den passenden Filter; alle Filter lassen sich in der
+Übersicht wechseln. Importierte abgeschlossene Paketakten bleiben unter „Checklistenpakete“
+erreichbar und werden nicht als lokale Kontrollen ausgegeben. Der Synchronisationsfilter weist
+darauf hin, dass die Synchronisation im Prototyp noch keine Daten überträgt.
+In der Paketübersicht lassen sich vorbereitete Pakete und abgeschlossene Akten filtern sowie nach
+Paket- oder Kontroll-ID, Name, Anlage, Ort und Genehmigung suchen. Nicht lesbare lokale Paketdaten
+werden mit Paket-ID und Fehlerhinweis angezeigt statt stillschweigend ausgeblendet. „Neue Kontrolle
+starten“ öffnet die Übersicht mit dem Filter für bearbeitbare Pakete.
 
 Das Manifest kann unter `structure.section_contexts` pro Abschnitt separat referenzierte
 `history`- und `pre_assignment`-YAML-Dateien definieren. Ihre Abschnitts- und Prüfpunkte-IDs
@@ -82,9 +133,21 @@ Nichtleere Antwortwerte aus der SQL-Datei werden beim Start einer Kontrolle als 
 übernommen. Kontrollantworten, Feststellungen, Fortschritt und Medienreferenzen werden lokal
 gespeichert; eine bestehende Paketversion wird nicht überschrieben. Fotos, Videos, Sprachaufnahmen
 und ausgewählte Dokumenttypen können lokal einer Frage oder Feststellung zugeordnet werden.
-Abgeschlossene Kontrollen können als Datenexport-ZIP mit `inspection.sql` und zugehörigen Medien
-über die Android-Dateiauswahl gespeichert werden. Dieser **unverschlüsselte** Export ist kein
-importierbares Checklistenpaket; die Datei muss vor unbefugtem Zugriff geschützt werden.
+Abgeschlossene Kontrollen können über die Android-Dateiauswahl als versiegelte Inspektionsakte
+exportiert werden. Das ZIP enthält die ursprünglichen Paketdefinitionen, die Prüfergebnisse,
+zugehörige Medien und Integritätsprüfsummen. Es kann wieder importiert, aber nicht als neue
+Kontrolle gestartet werden. Der Export ist **unverschlüsselt** und muss vor unbefugtem Zugriff
+geschützt werden.
+Importierte abgeschlossene Akten lassen sich in der Paketverwaltung schreibgeschützt ansehen;
+Abschnitte, Antworten, Prüfstatus, Zusatzfeststellungen und Mediennamen sind dort sichtbar.
+JPEG-, PNG- und WebP-Bilder aus Paketmedien und lokalen Kontrollanhängen können nach
+Integritätsprüfung direkt in der App angesehen werden. Andere Dateien und Bilder können nach
+ausdrücklicher Bestätigung über eine andere App geöffnet werden. Für Anhänge ohne gespeicherte
+Prüfsumme ist das Öffnen nicht möglich.
+Diese App erhält Lesezugriff und kann den Inhalt kopieren oder weitergeben; Dateiinhalt und
+empfangende App sind daher entsprechend zu prüfen.
+Ist bei der Kontrolle keine prüfende Person angegeben, bleibt diese Angabe auch im Export leer;
+sie wird nicht durch einen erfundenen Namen ersetzt.
 Der Export wird zunächst im privaten App-Speicher erstellt. Schlägt das anschließende Schreiben
 über den Dateianbieter fehl, kann die ausgewählte Zieldatei dennoch unvollständig sein.
 
@@ -95,8 +158,8 @@ Abweichungsdetails, Zusatzfeststellungen, Abschnittsvalidierung und ein Kontroll
 Die Paketformate des Prototyps sind durch das Demo-Paket und die Importtests dokumentiert.
 
 Noch nicht umgesetzt sind die Auswertung konfigurierbarer UI-Regeln, ein echtes Backend und eine
-tatsächliche Synchronisation. Für die Anzeige und fachliche Verwendung importierter Paketmedien
-gibt es noch keine eigene Oberfläche. Der Mock markiert Kontrollen bewusst nicht als synchronisiert.
+tatsächliche Synchronisation. Andere Paketmedien als JPEG, PNG und WebP werden extern geöffnet;
+eine fachliche Bearbeitung von Paketmedien gibt es noch nicht. Der Mock markiert Kontrollen bewusst nicht als synchronisiert.
 Handlungs- oder Prüfbedarf wird getrennt für Prüfpunkte und Zusatzfeststellungen als erfasste Angabe
 gezählt; ein Bearbeitungsstatus für Maßnahmen und eine gesonderte Erfassung nachzureichender Unterlagen
 fehlen noch. Unvollständige oder ungültige Antworten können nach ausdrücklicher Warnung und Bestätigung

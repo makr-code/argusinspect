@@ -9,6 +9,7 @@ import de.dataport.argus.domain.model.PresentationContainer
 import de.dataport.argus.domain.model.PresentationDefinition
 import de.dataport.argus.domain.model.PresentationPriority
 import de.dataport.argus.domain.model.QuestionBadge
+import de.dataport.argus.domain.model.QuestionLayout
 import de.dataport.argus.domain.model.QuestionPresentationRule
 import de.dataport.argus.domain.model.SectionLayout
 import de.dataport.argus.domain.model.SectionPresentationRule
@@ -34,7 +35,7 @@ class PresentationParser @Inject constructor() {
             throw PackageImportException("Die Presentation-Schema-Version '$version' wird nicht unterstützt.")
         }
         val inspection = root.objectValue("inspection").apply {
-            allowed("section_layout", "section_default_expanded")
+            allowed("section_layout", "section_default_expanded", "review_field_id")
         }
         val sections = root.objectValue("sections").apply { allowed("defaults", "overrides") }
         val questions = root.objectValue("questions").apply { allowed("defaults", "overrides") }
@@ -44,13 +45,26 @@ class PresentationParser @Inject constructor() {
                 sectionLayout = inspection.enumValue(
                     "section_layout", SectionLayout::valueOf, SectionLayout.ACCORDION
                 ),
-                sectionDefaultExpanded = inspection.boolean("section_default_expanded", false)
+                sectionDefaultExpanded = inspection.boolean("section_default_expanded", false),
+                reviewFieldId = inspection.reviewFieldId()
             ),
             sectionDefaults = parseSectionRule(sections.objectValue("defaults")),
             sectionOverrides = parseOverrides(sections, ::parseSectionRule),
             questionDefaults = parseQuestionRule(questions.objectValue("defaults")),
             questionOverrides = parseOverrides(questions, ::parseQuestionRule)
         )
+    }
+
+    private fun Map<*, *>.reviewFieldId(): String? {
+        val id = string("review_field_id") ?: return null
+        val reserved = setOf(
+            "answer", "free_text", "finding", "operator_statement", "evidence", "reason",
+            "action_required", "responsible_person", "due_date", "assessment", "related_history"
+        )
+        if (!id.matches(Regex("[A-Za-z_][A-Za-z0-9_]{0,119}")) || id in reserved) {
+            throw PackageImportException("Presentation-Eigenschaft 'review_field_id' ist ungültig oder bereits belegt.")
+        }
+        return id
     }
 
     private fun parseSectionRule(value: Map<*, *>): SectionPresentationRule {
@@ -74,11 +88,12 @@ class PresentationParser @Inject constructor() {
 
     private fun parseQuestionRule(value: Map<*, *>): QuestionPresentationRule {
         value.allowed(
-            "container", "authority_data", "legal_references", "follow_up",
+            "container", "layout", "authority_data", "legal_references", "follow_up",
             "media_actions", "badge", "priority"
         )
         return QuestionPresentationRule(
             container = value.optionalEnum("container", PresentationContainer::valueOf),
+            layout = value.optionalEnum("layout", QuestionLayout::valueOf),
             authorityData = value.optionalEnum("authority_data", DisclosurePresentation::valueOf),
             legalReferences = value.optionalEnum("legal_references", DisclosurePresentation::valueOf),
             followUp = value.optionalEnum("follow_up", FollowUpPresentation::valueOf),
