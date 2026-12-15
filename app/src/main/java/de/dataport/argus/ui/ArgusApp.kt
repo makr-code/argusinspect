@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -974,7 +975,13 @@ private fun PresentationSurface(
     content: @Composable ColumnScope.() -> Unit
 ) {
     if (container == PresentationContainer.CARD) {
-        Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), content = content)
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            content = content
+        )
     } else {
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), content = content)
     }
@@ -1168,11 +1175,15 @@ private fun QuestionCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox(checked = reviewed, onCheckedChange = null, enabled = !readOnly)
-                    Text(
-                        question.question,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(question.question, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (reviewed) "Prüfpunkt bearbeitet" else "Als bearbeitet markieren",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (reviewed) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             } else {
                 Text(question.question, style = MaterialTheme.typography.titleMedium)
@@ -1358,18 +1369,20 @@ private fun QuestionAnswerControl(
                                 onClick = { onSingleSelect(option) }
                             ),
                             shape = RoundedCornerShape(8.dp),
-                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
                                 else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 1.dp,
-                                if (selected) MaterialTheme.colorScheme.secondary
+                                if (selected) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.outline
                             )
                         ) {
-                            Box(
+                            Row(
                                 Modifier.padding(horizontal = 16.dp),
-                                contentAlignment = Alignment.Center
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                if (selected) Text("✓", color = MaterialTheme.colorScheme.primary)
                                 Text(option)
                             }
                         }
@@ -1416,6 +1429,11 @@ private fun QuestionAnswerControl(
                                 )
                             },
                             label = { Text(option) },
+                            leadingIcon = if (selected) {
+                                { Text("✓") }
+                            } else {
+                                null
+                            },
                             modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
