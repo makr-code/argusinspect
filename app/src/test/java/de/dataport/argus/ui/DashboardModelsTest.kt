@@ -33,7 +33,6 @@ class DashboardModelsTest {
         val snapshot = dashboardSnapshot(inspections, packages)
 
         assertEquals(2, snapshot.openCount)
-        assertEquals(1, snapshot.completedCount)
         assertEquals("three", snapshot.activeInspections.first().inspection.inspectionId)
         assertEquals("Paket", snapshot.activeInspections.first().packageTitle)
     }

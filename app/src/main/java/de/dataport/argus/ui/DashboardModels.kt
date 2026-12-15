@@ -9,16 +9,10 @@ internal sealed interface DashboardUiState {
     data class Error(val message: String) : DashboardUiState
 }
 
-internal enum class NetworkStatus {
-    ONLINE,
-    OFFLINE
-}
-
 internal data class DashboardSnapshot(
     val activeInspections: List<InspectionOverviewItem>,
     val completedInspections: List<InspectionOverviewItem>,
-    val openCount: Int,
-    val completedCount: Int
+    val openCount: Int
 )
 
 internal fun dashboardSnapshot(
@@ -34,7 +28,6 @@ internal fun dashboardSnapshot(
         completedInspections = inspectionItems
             .filter { it.inspection.status == "completed" }
             .take(2),
-        openCount = inspections.count { it.status in setOf("draft", "in_progress") },
-        completedCount = inspections.count { it.status == "completed" }
+        openCount = inspections.count { it.status in setOf("draft", "in_progress") }
     )
 }

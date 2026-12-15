@@ -1,6 +1,5 @@
 package de.dataport.argus.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -21,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -117,7 +115,6 @@ private fun ActiveInspections(
         }
 
         Card(
-            onClick = { onOpen(latest.inspection.inspectionId) },
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("dashboard-resume-${latest.inspection.inspectionId}"),
@@ -172,7 +169,7 @@ private fun RecentCompletion(
     onShowAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val latest = snapshot.completedInspections.firstOrNull() ?: return
+    val latest = snapshot.completedInspections.firstOrNull()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -190,11 +187,15 @@ private fun RecentCompletion(
                 Text("Alle ansehen")
             }
         }
-        CompactInspectionRow(
-            item = latest,
-            actionLabel = "Ansehen",
-            onClick = { onOpen(latest.inspection.inspectionId) }
-        )
+        if (latest == null) {
+            Text("Noch keine abgeschlossene Kontrolle vorhanden.")
+        } else {
+            CompactInspectionRow(
+                item = latest,
+                actionLabel = "Ansehen",
+                onClick = { onOpen(latest.inspection.inspectionId) }
+            )
+        }
     }
 }
 
@@ -208,7 +209,6 @@ private fun CompactInspectionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
