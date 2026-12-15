@@ -55,5 +55,6 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun appLockManager(): AppLockManager = AppLockManager.production()
+    fun appLockManager(@ApplicationContext context: Context): AppLockManager =
+        AppLockManager.production(context)
 }

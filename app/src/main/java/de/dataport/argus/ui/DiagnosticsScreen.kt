@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,11 +22,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import de.dataport.argus.diagnostics.DiagnosticEvent
+import de.dataport.argus.BuildConfig
 
 @Composable
 internal fun DiagnosticsScreen(
     events: List<DiagnosticEvent>,
     busy: Boolean,
+    developmentAppLockEnabled: Boolean,
+    onDevelopmentAppLockEnabled: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onClear: () -> Unit,
     onExport: () -> Unit
@@ -35,6 +39,31 @@ internal fun DiagnosticsScreen(
         modifier = Modifier.testTag("diagnostics-screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (BuildConfig.DEBUG) {
+            Card(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "App-Sperre im Debug-Build",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            "Standardmäßig deaktiviert. Release-Builds können nicht entsperrt werden."
+                        )
+                    }
+                    Switch(
+                        checked = developmentAppLockEnabled,
+                        onCheckedChange = onDevelopmentAppLockEnabled,
+                        modifier = Modifier.testTag("development-app-lock-toggle")
+                    )
+                }
+            }
+        }
         Text(
             "Lokaler, begrenzter Betriebsdiagnosebericht. Der Export enthält keine Antworten, " +
                 "Nutzer-, Kontroll- oder Paket-IDs und keine Medieninhalte oder Dateipfade. " +

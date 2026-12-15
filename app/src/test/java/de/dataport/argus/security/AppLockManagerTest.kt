@@ -48,4 +48,37 @@ class AppLockManagerTest {
         assertEquals(AppLockState(locked = false, errorMessage = null), manager.state.value)
         assertNull(manager.state.value.errorMessage)
     }
+
+    @Test
+    fun developmentOverrideCanDisableAndReenableLock() {
+        var persisted: Boolean? = null
+        val manager = AppLockManager(
+            initiallyLocked = false,
+            elapsedRealtime = { 0L },
+            initiallyEnabled = false,
+            developmentOverrideAllowed = true,
+            persistEnabled = { persisted = it }
+        )
+
+        manager.requireUnlocked()
+        manager.setDevelopmentEnabled(true)
+        assertTrue(manager.state.value.locked)
+        assertTrue(manager.enabled.value)
+        manager.setDevelopmentEnabled(false)
+        assertFalse(manager.state.value.locked)
+        assertFalse(manager.enabled.value)
+        assertEquals(false, persisted)
+    }
+
+    @Test
+    fun releaseOverrideIsRejected() {
+        val manager = AppLockManager(true, { 0L })
+
+        try {
+            manager.setDevelopmentEnabled(false)
+            throw AssertionError("Release override unexpectedly succeeded")
+        } catch (_: IllegalStateException) {
+            assertTrue(manager.state.value.locked)
+        }
+    }
 }

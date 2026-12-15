@@ -167,6 +167,7 @@ fun ArgusApp(
     val dashboard by vm.dashboard.collectAsState()
     val diagnosticEvents by vm.diagnosticEvents.collectAsState()
     val diagnosticsBusy by vm.diagnosticsBusy.collectAsState()
+    val developmentAppLockEnabled by vm.developmentAppLockEnabled.collectAsState()
     val backupBusy by vm.backupBusy.collectAsState()
     val restoreReady by vm.restoreReady.collectAsState()
     val networkObserver = remember(context) { NetworkStatusObserver(context) }
@@ -916,6 +917,8 @@ fun ArgusApp(
                     DiagnosticsScreen(
                         events = diagnosticEvents,
                         busy = diagnosticsBusy,
+                        developmentAppLockEnabled = developmentAppLockEnabled,
+                        onDevelopmentAppLockEnabled = vm::setDevelopmentAppLockEnabled,
                         onRefresh = vm::refreshDiagnostics,
                         onClear = vm::clearDiagnostics,
                         onExport = {

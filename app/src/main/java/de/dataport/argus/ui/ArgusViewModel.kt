@@ -135,6 +135,11 @@ class ArgusViewModel @Inject constructor(
     val diagnosticEvents = mutableDiagnosticEvents.asStateFlow()
     private val mutableDiagnosticsBusy = MutableStateFlow(false)
     val diagnosticsBusy = mutableDiagnosticsBusy.asStateFlow()
+    val developmentAppLockEnabled = appLockManager.enabled
+
+    fun setDevelopmentAppLockEnabled(enabled: Boolean) {
+        appLockManager.setDevelopmentEnabled(enabled)
+    }
     private val mutableBackupBusy = MutableStateFlow(false)
     val backupBusy = mutableBackupBusy.asStateFlow()
     private val mutableRestoreReady = MutableStateFlow(false)

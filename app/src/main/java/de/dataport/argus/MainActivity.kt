@@ -88,6 +88,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun authenticateForSensitiveAction(onAuthenticated: () -> Unit) {
+        if (!appLockManager.enabled.value) {
+            onAuthenticated()
+            return
+        }
         if (authenticationInProgress) return
         pendingAuthenticatedAction = onAuthenticated
         authenticate()

@@ -214,6 +214,10 @@ Android-Sicherheitseinstellungen. Das Aktivitätsfenster wird für Screenshots, 
 und Vorschauinhalte im App-Umschalter als sicher markiert. Abbruch und fehlgeschlagene Erkennung
 legen die Anwendung nicht offen.
 
+Nur in Debug-Builds ist die App-Sperre standardmäßig deaktiviert und kann unter
+„Verwaltung → Diagnose“ persistent ein- oder ausgeschaltet werden. Release-Builds ignorieren diese
+Entwicklereinstellung und erzwingen die Sperre.
+
 Diese App-Sperre ist ausschließlich ein Zugriffsgate vor der Oberfläche. Phase 4A verschlüsselt
 Room-Daten, Medien oder temporäre Dateien nicht. Nur der ausdrücklich gewählte geschützte
 Export wird verschlüsselt; die unverschlüsselte ZIP-Option bleibt verfügbar. Die Sperre verändert
