@@ -1,11 +1,11 @@
 CREATE TABLE package_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE package_answers (question_id TEXT NOT NULL, field_id TEXT NOT NULL, value_json TEXT NOT NULL, PRIMARY KEY (question_id, field_id));
-INSERT INTO package_metadata (key, value) VALUES ('package_id', 'argus_demo_working');
+INSERT INTO package_metadata (key, value) VALUES ('package_id', 'argus_demo_biogas');
 INSERT INTO package_metadata (key, value) VALUES ('package_version', '1.4');
-INSERT INTO package_metadata (key, value) VALUES ('title', 'ARGUS - Bearbeitbare Demo');
-INSERT INTO package_metadata (key, value) VALUES ('facility_id', 'demo_facility');
-INSERT INTO package_metadata (key, value) VALUES ('facility_name', 'Beispielanlage');
-INSERT INTO package_metadata (key, value) VALUES ('location', 'Musterstadt');
-INSERT INTO package_metadata (key, value) VALUES ('permit_number', 'DEMO-001');
-INSERT INTO package_metadata (key, value) VALUES ('checklist_id', 'argus_demo_working');
+INSERT INTO package_metadata (key, value) VALUES ('title', 'Betriebskontrolle Biogasanlage Nordheide');
+INSERT INTO package_metadata (key, value) VALUES ('facility_id', 'BG-NORDHEIDE-FIKTIV-001');
+INSERT INTO package_metadata (key, value) VALUES ('facility_name', 'Biogasanlage Nordheide GbR (fiktive Demoanlage)');
+INSERT INTO package_metadata (key, value) VALUES ('location', 'Mühlenfeld 17, 29456 Fiktivhausen');
+INSERT INTO package_metadata (key, value) VALUES ('permit_number', 'BG-2026-017');
+INSERT INTO package_metadata (key, value) VALUES ('checklist_id', 'bimschg_biogas_bearbeitbar');
 INSERT INTO package_metadata (key, value) VALUES ('checklist_version', '1.4');

@@ -29,6 +29,7 @@ class PackageTemplateRepositoryTest {
         assertEquals("argus_template_replace_me", firstImport.checklistId)
         assertEquals("1.0", firstImport.checklistVersion)
         assertTrue(firstImport.packageAnswers.isEmpty())
+        assertTrue(firstImport.knowledgeFacts.isEmpty())
         assertEquals(listOf("replace_me_section"), firstImport.sections.map { it.id })
         assertEquals(
             listOf("replace_me_question"),
@@ -58,8 +59,9 @@ class PackageTemplateRepositoryTest {
         }
         val required = listOf(
             "checklist.yaml", "data.sql", "database.yaml", "forms.yaml", "manifest.yaml",
-            "media.yaml", "media/ANLEITUNG.txt", "presentation.yaml", "tags.yaml"
+            "media.yaml", "media/ANLEITUNG.txt", "presentation.yaml"
         )
+        assertEquals(8, entries.size)
         assertEquals(required, entries.keys.toList())
         assertEquals(required, entries.keys.toList().sorted())
         val instructions = entries.getValue("media/ANLEITUNG.txt").toString(Charsets.UTF_8)

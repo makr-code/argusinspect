@@ -98,7 +98,7 @@ class MainActivityAccessibilityTest {
         }
         compose.onNodeWithText("OK").performClick()
         compose.onNodeWithTag(
-            "package-select:argus_demo_working:1.4"
+            "package-select:argus_demo_biogas:1.4"
         ).performClick()
         compose.waitUntilNodeExists("start-inspection-confirm")
         compose.onNodeWithText("Aktenzeichen").performTextInput("A11Y-001")
@@ -108,12 +108,12 @@ class MainActivityAccessibilityTest {
         compose.onNodeWithTag("section-toggle:organisation").performClick()
         compose.waitUntilNodeExists("question:contact")
         selectAnswer("contact", "Erfüllt")
-        compose.onNodeWithTag("section-toggle:facility").performScrollTo().performClick()
+        compose.onNodeWithTag("section-toggle:operating_areas").performScrollTo().performClick()
         compose.waitUntilNodeExists("question:safety")
         selectAnswer("safety", "Erfüllt")
 
         confirmSection("organisation")
-        confirmSection("facility")
+        confirmSection("operating_areas")
         compose.onNodeWithTag("inspection-summary").performScrollTo().performClick()
         compose.waitUntilNodeExists("choice:Abschließende Gesamtbewertung")
         compose.onNodeWithTag("choice:Abschließende Gesamtbewertung")

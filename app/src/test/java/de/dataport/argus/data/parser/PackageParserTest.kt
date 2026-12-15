@@ -86,18 +86,96 @@ class PackageParserTest {
         assertEquals("\"Erfüllt\"", result.packageAnswers.single().valueJson)
         assertTrue(result.tagCategories.isEmpty())
         assertTrue(result.sections.single().questions.single().tagRefs.isEmpty())
+        assertTrue(result.knowledgeFacts.isEmpty())
+    }
+
+    @Test
+    fun parsesValidKnowledgeBaseAndRejectsInvalidReferences() {
+        val knowledge = """
+            schema_version: "1.0"
+            facts:
+              - id: FACT_1
+                title: Testquelle
+                summary: Zusammenfassung
+                category: Test
+                source_title: Amtliche Quelle
+                publisher: Behörde
+                source_url: https://example.invalid/source
+                norm_reference: § 1 TestG
+                source_type: law
+                retrieved_at: "2026-12-15"
+                applicability: Nur Test
+                authority_level: 4
+                confidence: verified_primary
+                evidence_hints:
+                  - Nachweis
+                question_ids:
+                  - q1
+        """.trimIndent()
+        val withKnowledge = files + mapOf(
+            "manifest.yaml" to files.getValue("manifest.yaml").replace(
+                "package_data: package_data.sql",
+                "package_data: package_data.sql\n  knowledge: knowledge.yaml"
+            ),
+            "knowledge.yaml" to knowledge
+        )
+        val parsed = parser.parse(withKnowledge)
+        assertEquals("FACT_1", parsed.knowledgeFacts.single().id)
+        assertEquals(listOf("q1"), parsed.knowledgeFacts.single().questionIds)
+
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(withKnowledge + ("knowledge.yaml" to knowledge.replace("q1", "missing")))
+        }
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(withKnowledge + ("knowledge.yaml" to
+                knowledge + "\n" + knowledge.substringAfter("facts:\n")))
+        }
+    }
+
+    @Test
+    fun validatesKnowledgeUrlsDatesAndStrictSiteSpecificFacts() {
+        val siteSpecific = """
+            schema_version: "1.0"
+            facts:
+              - id: SITE
+                title: Fiktiver Bescheid
+                summary: Platzhalter
+                category: Genehmigung
+                source_title: Fiktiver Genehmigungsbescheid
+                publisher: Demo
+                source_type: site_specific
+                retrieved_at: "2026-02-30"
+                applicability: nur Demo
+                authority_level: 3
+                confidence: site_specific
+                evidence_hints:
+                  - Bescheid ersetzen
+                question_ids:
+                  - q1
+        """.trimIndent()
+        val input = files + mapOf(
+            "manifest.yaml" to files.getValue("manifest.yaml").replace(
+                "package_data: package_data.sql",
+                "package_data: package_data.sql\n  knowledge: knowledge.yaml"
+            ),
+            "knowledge.yaml" to siteSpecific
+        )
+        assertThrows(PackageImportException::class.java) { parser.parse(input) }
+        val valid = input + ("knowledge.yaml" to siteSpecific.replace("2026-02-30", "2026-12-15"))
+        assertTrue(parser.parse(valid).knowledgeFacts.single().sourceUrl == null)
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(valid + ("knowledge.yaml" to valid.getValue("knowledge.yaml")
+                .replace("source_type: site_specific", "source_type: site_specific\n    source_url: https://example.invalid")))
+        }
     }
 
     @Test
     fun validatesQuestionTagReferences() {
-        val taggedFiles = files +
-            ("manifest.yaml" to files.getValue("manifest.yaml").replace(
-                "package_data: package_data.sql",
-                "package_data: package_data.sql\n  tag_definitions: tags.yaml"
-            )) +
-            ("tags.yaml" to """
-                schema_version: "1.0"
-                categories:
+        val taggedFiles = files + ("checklist_definition.yaml" to
+            files.getValue("checklist_definition.yaml").replace(
+                "sections:",
+                """
+                tag_categories:
                   - id: thema
                     label: Thema
                     multi_select: false
@@ -106,8 +184,9 @@ class PackageParserTest {
                         label: Sicherheit
                       - id: dokumente
                         label: Dokumente
-            """.trimIndent()) +
-            ("checklist_definition.yaml" to files.getValue("checklist_definition.yaml").replace(
+                sections:
+                """.trimIndent()
+            ).replace(
                 "response_schema: text",
                 "response_schema: text\n        tags:\n          - thema.sicherheit"
             ))
@@ -125,9 +204,6 @@ class PackageParserTest {
                 "- thema.sicherheit\n          - thema.dokumente"
             ))
         assertThrows(PackageImportException::class.java) { parser.parse(multiple) }
-        assertThrows(PackageImportException::class.java) {
-            parser.parse(taggedFiles - "tags.yaml")
-        }
     }
 
     @Test

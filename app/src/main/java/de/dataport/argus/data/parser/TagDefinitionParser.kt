@@ -18,15 +18,29 @@ class TagDefinitionParser @Inject constructor() {
         } catch (_: Exception) {
             null
         } ?: throw PackageImportException("$path muss ein YAML-Objekt enthalten.")
-        val unknown = root.keys.filterNot { it == "schema_version" || it == "categories" }
+        val unknown = root.keys.filterNot {
+            it == "schema_version" || it == "categories"
+        }
         if (unknown.isNotEmpty()) {
             throw PackageImportException("Unbekannte Tag-Definition: ${unknown.joinToString()}")
         }
         if (root["schema_version"]?.toString() != "1.0") {
             throw PackageImportException("Tag-Definitionen benötigen schema_version 1.0.")
         }
-        val rawCategories = root["categories"] as? List<*>
-            ?: throw PackageImportException("Tag-Definitionen enthalten keine Liste 'categories'.")
+        return parseCategoryList(
+            root["categories"] as? List<*>
+                ?: throw PackageImportException("Tag-Definitionen enthalten keine Liste 'categories'.")
+        )
+    }
+
+    fun parseCategories(definition: Map<*, *>): List<TagCategory> {
+        if (!definition.containsKey("tag_categories")) return emptyList()
+        val rawCategories = definition["tag_categories"] as? List<*>
+            ?: throw PackageImportException("'tag_categories' muss eine Liste sein.")
+        return parseCategoryList(rawCategories)
+    }
+
+    private fun parseCategoryList(rawCategories: List<*>): List<TagCategory> {
         val categoryIds = mutableSetOf<String>()
         return rawCategories.map { rawCategory ->
             val category = rawCategory as? Map<*, *>

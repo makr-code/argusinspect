@@ -2,6 +2,7 @@ package de.dataport.argus.data.parser
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TagDefinitionParserTest {
@@ -9,16 +10,16 @@ class TagDefinitionParserTest {
 
     @Test
     fun `parses categories and defaults multi select`() {
-        val categories = parser.parse(
-            """
-            schema_version: "1.0"
-            categories:
-              - id: bereich
-                label: Bereich
-                tags:
-                  - id: lager
-                    label: Lager
-            """.trimIndent()
+        val categories = parser.parseCategories(
+            mapOf(
+                "tag_categories" to listOf(
+                    mapOf(
+                        "id" to "bereich",
+                        "label" to "Bereich",
+                        "tags" to listOf(mapOf("id" to "lager", "label" to "Lager"))
+                    )
+                )
+            )
         )
 
         assertEquals("Bereich", categories.single().label)
@@ -29,48 +30,59 @@ class TagDefinitionParserTest {
     @Test
     fun `rejects duplicate and blank definitions`() {
         assertThrows(PackageImportException::class.java) {
-            parser.parse(
-                """
-                schema_version: "1.0"
-                categories:
-                  - id: thema
-                    label: Thema
-                    tags:
-                      - id: sicherheit
-                        label: Sicherheit
-                      - id: sicherheit
-                        label: Anderer Name
-                """.trimIndent()
+            parser.parseCategories(
+                mapOf(
+                    "tag_categories" to listOf(
+                        mapOf(
+                            "id" to "thema",
+                            "label" to "Thema",
+                            "tags" to listOf(
+                                mapOf("id" to "sicherheit", "label" to "Sicherheit"),
+                                mapOf("id" to "sicherheit", "label" to "Anderer Name")
+                            )
+                        )
+                    )
+                )
             )
         }
         assertThrows(PackageImportException::class.java) {
-            parser.parse(
-                """
-                schema_version: "1.0"
-                categories:
-                  - id: ""
-                    label: Thema
-                    tags:
-                      - id: sicherheit
-                        label: Sicherheit
-                """.trimIndent()
+            parser.parseCategories(
+                mapOf(
+                    "tag_categories" to listOf(
+                        mapOf(
+                            "id" to "",
+                            "label" to "Thema",
+                            "tags" to listOf(mapOf("id" to "sicherheit", "label" to "Sicherheit"))
+                        )
+                    )
+                )
             )
         }
     }
 
     @Test
-    fun `rejects unknown schema and properties`() {
+    fun `rejects invalid category list and properties`() {
         assertThrows(PackageImportException::class.java) {
-            parser.parse("schema_version: '2.0'\ncategories: []")
+            parser.parseCategories(mapOf("tag_categories" to "thema"))
         }
         assertThrows(PackageImportException::class.java) {
-            parser.parse(
-                """
-                schema_version: "1.0"
-                categories: []
-                unknown: true
-                """.trimIndent()
+            parser.parseCategories(
+                mapOf(
+                    "tag_categories" to listOf(
+                        mapOf(
+                            "id" to "thema",
+                            "label" to "Thema",
+                            "tags" to emptyList<Map<String, String>>(),
+                            "unknown" to true
+                        )
+                    )
+                )
             )
         }
+    }
+
+    @Test
+    fun `accepts missing categories`() {
+        assertTrue(parser.parseCategories(emptyMap<String, Any?>()).isEmpty())
     }
 }

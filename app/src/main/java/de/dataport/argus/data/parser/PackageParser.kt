@@ -34,14 +34,16 @@ class PackageParser @Inject constructor(
     private val sectionContextParser: SectionContextParser,
     private val measureUpdateParser: MeasureUpdateParser,
     private val inspectionResultParser: InspectionResultParser,
-    private val tagDefinitionParser: TagDefinitionParser
+    private val tagDefinitionParser: TagDefinitionParser,
+    private val knowledgeBaseParser: KnowledgeBaseParser
 ) {
     constructor() : this(
         PresentationParser(),
         SectionContextParser(),
         MeasureUpdateParser(),
         InspectionResultParser(),
-        TagDefinitionParser()
+        TagDefinitionParser(),
+        KnowledgeBaseParser()
     )
 
     companion object {
@@ -361,9 +363,18 @@ class PackageParser @Inject constructor(
             val presentation = presentationParser.parse(files.getValue(layout.uiDefinition))
             val databaseContract = files.getValue(layout.databaseContract)
             val mediaContract = files.getValue(layout.mediaContract)
-            val tagCategories = layout.tagDefinitions
+            val embeddedTagCategories = tagDefinitionParser.parseCategories(definition)
+            val externalTagCategories = layout.tagDefinitions
                 ?.let { tagDefinitionParser.parse(files.getValue(it), it) }
-                .orEmpty()
+            val tagCategories = when {
+                externalTagCategories == null -> embeddedTagCategories
+                embeddedTagCategories.isEmpty() -> externalTagCategories
+                embeddedTagCategories != externalTagCategories ->
+                    throw PackageImportException(
+                        "Tag-Kategorien aus checklist.yaml und tag_definitions widersprechen sich."
+                    )
+                else -> embeddedTagCategories
+            }
             val sql = parseSql(files.getValue(layout.packageData))
             validateInspectionIdentity(manifest, sql)
             val invalidMedia = media.firstOrNull {
@@ -498,6 +509,9 @@ class PackageParser @Inject constructor(
                 }
             }
             val questions = sections.flatMap { it.questions }.map { it.id }.toSet()
+            val knowledgeFacts = layout.knowledge
+                ?.let { knowledgeBaseParser.parse(files.getValue(it), questions) }
+                .orEmpty()
             if (sql.answers.any { it.questionId !in questions }) {
                 throw PackageImportException("Die SQL-Datei enthält Antworten zu unbekannten Prüfpunkten.")
             }
@@ -576,6 +590,7 @@ class PackageParser @Inject constructor(
                 sections = sections,
                 schemas = schemas,
                 tagCategories = tagCategories,
+                knowledgeFacts = knowledgeFacts,
                 sectionContexts = sectionContexts,
                 measureUpdates = measureUpdates,
                 packageAnswers = sql.answers,
@@ -616,15 +631,17 @@ class PackageParser @Inject constructor(
         val mediaDirectory: String,
         val sectionDocuments: List<SectionDocumentLayout>,
         val measureUpdates: String?,
+        val tagDefinitions: String?,
+        val knowledge: String?,
         val inspectionResults: String?,
-        val integrityManifest: String?,
-        val tagDefinitions: String?
+        val integrityManifest: String?
     ) {
         fun referencedFiles() = listOf(
             checklistDefinition, formSchema, packageData, uiDefinition, databaseContract, mediaContract, MANIFEST_PATH
         ) + sectionDocuments.flatMap { listOfNotNull(it.history, it.preAssignment) } +
-            listOfNotNull(measureUpdates, inspectionResults) +
-            listOfNotNull(integrityManifest, tagDefinitions)
+            listOfNotNull(measureUpdates, tagDefinitions, inspectionResults) +
+            listOfNotNull(knowledge) +
+            listOfNotNull(integrityManifest)
     }
 
     private data class SectionDocumentLayout(
@@ -685,7 +702,7 @@ class PackageParser @Inject constructor(
         val unknownStructure = structure.keys.filterNot {
             it in setOf(
                 "checklist_definition", "form_schema", "package_data",
-                "section_contexts", "measure_updates", "tag_definitions"
+                "section_contexts", "measure_updates", "tag_definitions", "knowledge"
             )
         }
         if (unknownStructure.isNotEmpty()) {
@@ -755,6 +772,7 @@ class PackageParser @Inject constructor(
             sectionDocuments = sectionDocuments,
             measureUpdates = measureUpdates,
             tagDefinitions = structure.optionalPath("tag_definitions"),
+            knowledge = structure.optionalPath("knowledge"),
             inspectionResults = inspectionResults,
             integrityManifest = integrityManifest
         )

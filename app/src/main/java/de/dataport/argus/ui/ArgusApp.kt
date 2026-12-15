@@ -998,6 +998,17 @@ fun ArgusApp(
                         { selectedTags = it },
                         { alphabeticalTags = it }
                     )
+                    val visibleKnowledgeQuestionIds = activePackage.sections.flatMap { section ->
+                        filterQuestions(
+                            section.questions,
+                            section.title,
+                            activePackage.tagCategories,
+                            selectedTags,
+                            tagQuery,
+                            alphabeticalTags
+                        ).map { it.id }
+                    }.toSet()
+                    KnowledgeBasePanel(activePackage.knowledgeFacts, visibleKnowledgeQuestionIds)
                     var visibleQuestionCount = 0
                     activePackage.sections.forEach sectionLoop@{ section ->
                         val visibleQuestions = filterQuestions(

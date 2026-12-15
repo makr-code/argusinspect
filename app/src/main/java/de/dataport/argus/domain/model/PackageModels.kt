@@ -16,6 +16,7 @@ data class ChecklistPackage(
     val sections: List<Section>,
     val schemas: Map<String, FieldSchema>,
     val tagCategories: List<TagCategory> = emptyList(),
+    val knowledgeFacts: List<KnowledgeFact> = emptyList(),
     val sectionContexts: Map<String, InspectionSectionContext> = emptyMap(),
     val measureUpdates: List<MeasureUpdate> = emptyList(),
     val packageAnswers: List<PackageAnswer> = emptyList(),
@@ -73,4 +74,23 @@ data class FieldSchema(
     val type: String,
     val label: String = "",
     val options: List<String> = emptyList()
+)
+
+@Serializable
+data class KnowledgeFact(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val category: String,
+    val sourceTitle: String,
+    val publisher: String,
+    val sourceUrl: String? = null,
+    val normReference: String? = null,
+    val sourceType: String,
+    val retrievedAt: String? = null,
+    val applicability: String,
+    val authorityLevel: Int,
+    val confidence: String,
+    val evidenceHints: List<String>,
+    val questionIds: List<String>
 )

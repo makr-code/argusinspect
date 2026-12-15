@@ -103,7 +103,6 @@ class PackageTemplateRepository private constructor(
                 |  checklist_definition: checklist.yaml
                 |  form_schema: forms.yaml
                 |  package_data: data.sql
-                |  tag_definitions: tags.yaml
                 |presentation:
                 |  ui_definition: presentation.yaml
                 |storage:
@@ -114,6 +113,13 @@ class PackageTemplateRepository private constructor(
             "checklist.yaml" to """
                 |checklist_id: argus_template_replace_me
                 |checklist_version: "1.0"
+                |tag_categories:
+                |  - id: thema
+                |    label: Thema
+                |    multi_select: true
+                |    tags:
+                |      - id: platzhalter
+                |        label: Platzhalter
                 |sections:
                 |  - id: replace_me_section
                 |    title: "[PLATZHALTER] Abschnitt ersetzen"
@@ -129,16 +135,6 @@ class PackageTemplateRepository private constructor(
                 |schemas:
                 |  replace_me_text:
                 |    type: text
-            """.trimMargin() + "\n",
-            "tags.yaml" to """
-                |schema_version: "1.0"
-                |categories:
-                |  - id: thema
-                |    label: Thema
-                |    multi_select: true
-                |    tags:
-                |      - id: platzhalter
-                |        label: Platzhalter
             """.trimMargin() + "\n",
             "presentation.yaml" to """
                 |schema_version: "1.0"
@@ -181,10 +177,9 @@ class PackageTemplateRepository private constructor(
                 |Diese Datei ist eine leere, direkt importierbare Paketvorlage für ARGUS Paketformat 2. Sie enthält bewusst genau einen deutlich mit "[PLATZHALTER]" markierten Abschnitt und eine Prüffrage. Ersetzen Sie diese Platzhalter vollständig durch die fachlichen Inhalte, bevor das Paket verteilt wird.
                 |
                 |Datei für Datei
-                |- manifest.yaml: Einstiegspunkt und einziger Dateivertrag. Seine Pfade referenzieren checklist.yaml, forms.yaml, data.sql, tags.yaml, presentation.yaml, database.yaml und media.yaml. Wenn Dateinamen oder der Medienordner geändert werden, müssen die Referenzen exakt angepasst werden.
-                |- checklist.yaml: Checkliste mit checklist_id, checklist_version, Abschnitten, Prüffragen und optionalen Tags. Ersetzen Sie besonders replace_me_section und replace_me_question. Die kanonische Tag-Referenz lautet kategorie.tag.
+                |- manifest.yaml: Einstiegspunkt und einziger Dateivertrag. Seine Pfade referenzieren checklist.yaml, forms.yaml, data.sql, presentation.yaml, database.yaml und media.yaml. Wenn Dateinamen oder der Medienordner geändert werden, müssen die Referenzen exakt angepasst werden.
+                |- checklist.yaml: Checkliste mit checklist_id, checklist_version, optionalen tag_categories, Abschnitten, Prüffragen und deren direkten Tag-Referenzen. Ersetzen Sie besonders replace_me_section und replace_me_question. Die kanonische Tag-Referenz lautet kategorie.tag.
                 |- forms.yaml: Antwortschemata. Ersetzen Sie replace_me_text und wählen Sie den zum Eingabefeld passenden Typ.
-                |- tags.yaml: Paketdefinierte Kategorien und Tags in schema_version 1.0. multi_select steuert, ob ein Prüfpunkt mehrere Tags derselben Kategorie verwenden darf.
                 |- presentation.yaml: Präsentationsvertrag, Schema-Version 1.0 und optionale Darstellungsregeln für Inspection, Abschnitte und Fragen. Die Vorlage enthält keine Overrides.
                 |- data.sql: feste SQL-Metadatengrammatik und optionale initiale package_answers. SQL wird nicht ausgeführt, sondern eng validiert.
                 |- database.yaml: minimaler Datenbankvertrag in Version 1.0.
@@ -196,7 +191,7 @@ class PackageTemplateRepository private constructor(
                 |
                 |Formulare und Darstellung
                 |Jede question in checklist.yaml referenziert über response_schema genau ein Schema in forms.yaml. Zulässige Formular-Typen sind text, textarea, integer, date, time, checkbox, checkbox_group, radio, dropdown, media_collection, media_reference und location. Radio, dropdown und checkbox_group benötigen eindeutige, nichtleere options. Die Darstellung wird unabhängig in presentation.yaml geregelt; questions.defaults und sections.defaults liefern Vorgaben, overrides referenzieren nur vorhandene Frage- oder Abschnitts-IDs.
-                |Tags werden ausschließlich paketdefiniert: Kategorien und Tag-IDs müssen eindeutig und nicht leer sein. Eine Frage kann Tags mehrerer Kategorien erhalten; bei multi_select: false höchstens einen Tag aus dieser Kategorie. Freie Tags können während der Laufzeit nicht angelegt werden.
+                |Tags werden ausschließlich in checklist.yaml paketdefiniert: tag_categories enthält eindeutige, nichtleere Kategorien und Tags; Fragen referenzieren sie direkt. Eine Frage kann Tags mehrerer Kategorien erhalten; bei multi_select: false höchstens einen Tag aus dieser Kategorie. Freie Tags können während der Laufzeit nicht angelegt werden.
                 |
                 |Fragetext und Markdown
                 |Frage und authority_data erlauben ausschließlich ein kleines, HTML-freies Markdown-Subset: Absätze, Zeilenumbrüche, **Fettdruck**, *Kursivschrift*, Listen mit "- " sowie Bilder im Format ![Alt](package://media/datei.png). Externe URLs, HTML und anderes Markdown sind nicht zulässig. Jede Bildreferenz muss exakt mit einem gepackten Medienpfad übereinstimmen und wird beim Import geprüft.

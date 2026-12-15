@@ -117,6 +117,7 @@ internal fun ArchivedInspectionScreen(
             Text("Abgeschlossene Inspektionsakte · nur lesbar")
             Text("${pkg.facilityName} · ${pkg.location}")
             Text("Paket: ${pkg.packageId} · Version ${pkg.packageVersion}")
+            KnowledgeBasePanel(pkg.knowledgeFacts)
             if (results == null) {
                 Text("Keine detaillierten Prüfergebnisse im Paket vorhanden. Angezeigt werden die gespeicherten Paketantworten.")
             } else {

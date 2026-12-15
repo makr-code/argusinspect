@@ -1,0 +1,209 @@
+schema_version: "1.0"
+facts:
+  - id: BIMSCHG-5
+    title: Allgemeine Betreiberpflichten
+    summary: Genehmigungsbedürftige Anlagen sind so zu errichten und zu betreiben, dass schädliche Umwelteinwirkungen und sonstige Gefahren sowie erhebliche Nachteile oder Belästigungen nicht hervorgerufen werden können.
+    category: Genehmigung und Betrieb
+    source_title: Bundes-Immissionsschutzgesetz
+    publisher: Bundesministerium der Justiz und Bundesamt für Justiz
+    source_url: https://www.gesetze-im-internet.de/bimschg/__5.html
+    norm_reference: § 5 Abs. 1 BImSchG
+    source_type: law
+    retrieved_at: "2026-12-15"
+    applicability: Allgemeine Rechtsgrundlage; die konkrete Umsetzung ist anhand des aktuellen Rechtsstands und der Genehmigung der Anlage zu bestimmen.
+    authority_level: 4
+    confidence: verified_primary
+    evidence_hints:
+      - Genehmigte Anlagenbeschreibung und Betriebsweise
+      - Nachweise zur Eigenüberwachung und zu Schutzmaßnahmen
+    question_ids:
+      - contact
+      - operating_log
+      - observations
+  - id: BIMSCHG-12
+    title: Nebenbestimmungen der Genehmigung
+    summary: Genehmigungen können Bedingungen und Auflagen enthalten, soweit dies zur Sicherstellung der Genehmigungsvoraussetzungen erforderlich ist; die einzelnen Nebenbestimmungen müssen aus dem Bescheid abgeleitet werden.
+    category: Genehmigung und Nebenbestimmungen
+    source_title: Bundes-Immissionsschutzgesetz
+    publisher: Bundesministerium der Justiz und Bundesamt für Justiz
+    source_url: https://www.gesetze-im-internet.de/bimschg/__12.html
+    norm_reference: § 12 BImSchG
+    source_type: law
+    retrieved_at: "2026-12-15"
+    applicability: Erlaubt und strukturiert Nebenbestimmungen, ersetzt aber keine Prüfung des anlagenspezifischen Bescheids.
+    authority_level: 4
+    confidence: verified_primary
+    evidence_hints:
+      - Vollständiger Genehmigungsbescheid einschließlich Anlagen
+      - Nachweise zur Erfüllung von Bedingungen, Befristungen und Auflagen
+    question_ids:
+      - permit
+      - emission_limits
+      - deviation_summary
+  - id: BIMSCHG-15
+    title: Anzeigen von Änderungen
+    summary: Änderungen von Lage, Beschaffenheit oder Betrieb einer genehmigungsbedürftigen Anlage können vor Beginn anzeigepflichtig sein; die Behörde prüft, ob eine Genehmigung erforderlich ist.
+    category: Änderungen und Genehmigung
+    source_title: Bundes-Immissionsschutzgesetz
+    publisher: Bundesministerium der Justiz und Bundesamt für Justiz
+    source_url: https://www.gesetze-im-internet.de/bimschg/__15.html
+    norm_reference: § 15 BImSchG
+    source_type: law
+    retrieved_at: "2026-12-15"
+    applicability: Nur für Änderungen, die den gesetzlichen Anzeige- und Genehmigungstatbestand betreffen; Einzelfallprüfung erforderlich.
+    authority_level: 4
+    confidence: verified_primary
+    evidence_hints:
+      - Änderungs- und Nachtragsgenehmigungen
+      - Anzeigeunterlagen und behördliche Rückmeldungen
+      - Abgleich von Anlagenbestand, Substraten und Leistung
+    question_ids:
+      - modifications
+      - substrate_handling
+      - deviation_summary
+  - id: BIMSCHG-52
+    title: Behördliche Überwachung
+    summary: Zuständige Behörden überwachen das Immissionsschutzrecht und können Anlagen, Genehmigungen, Eigenkontrollen, Unterlagen, Emissionen und Immissionen prüfen; Betreiber haben Mitwirkung und Zutritt zu ermöglichen.
+    category: Überwachung und Nachweise
+    source_title: Bundes-Immissionsschutzgesetz
+    publisher: Bundesministerium der Justiz und Bundesamt für Justiz
+    source_url: https://www.gesetze-im-internet.de/bimschg/__52.html
+    norm_reference: § 52 BImSchG
+    source_type: law
+    retrieved_at: "2026-12-15"
+    applicability: Grundlage der behördlichen Aufsicht; Umfang und Zuständigkeit richten sich nach der konkreten Kontrolle.
+    authority_level: 4
+    confidence: verified_primary
+    evidence_hints:
+      - Angeforderte Betriebsunterlagen und Messberichte
+      - Vor-Ort-Zugang zu den genehmigten Betriebsbereichen
+      - Nachvollziehbare Auskünfte des Betreibers
+    question_ids:
+      - documents
+      - inspected_areas
+      - emission_limits
+  - id: AWSV-37
+    title: Rückhaltung in Biogasanlagen
+    summary: § 37 AwSV enthält besondere Rückhalteanforderungen für Biogasanlagen mit landwirtschaftlichen Gärsubstraten, einschließlich Vorgaben für Behälter, Umwallungen und Leckageerkennung. Erdbecken sind für die Lagerung von Gärresten aus Biogasanlagen unzulässig.
+    category: Gewässerschutz und Gärrestlager
+    source_title: Verordnung über Anlagen zum Umgang mit wassergefährdenden Stoffen
+    publisher: Bundesministerium der Justiz und Bundesamt für Justiz
+    source_url: https://www.gesetze-im-internet.de/awsv/__37.html
+    norm_reference: § 37 AwSV, insbesondere Abs. 6
+    source_type: regulation
+    retrieved_at: "2026-12-15"
+    applicability: Nur soweit die tatsächlichen Substrate, Stoffe, Anlagen und Schutzgebietslagen vom gesetzlichen Anwendungsbereich erfasst werden.
+    authority_level: 4
+    confidence: verified_primary
+    evidence_hints:
+      - Bauart und Zustand von Gärrestlagern sowie Leckageerkennung
+      - Entwässerung, Rückhalteraum und verunreinigtes Niederschlagswasser
+      - Bestätigung, dass Gärreste nicht in Erdbecken gelagert werden
+    question_ids:
+      - substrate_handling
+      - digester_storage
+      - drainage
+      - waste_and_digestate
+  - id: DUEV-12
+    title: Lagerkapazität für Wirtschaftsdünger und Gärrückstände
+    summary: § 12 DüV verlangt ein auf Betrieb und Gewässerschutz abgestimmtes Fassungsvermögen. Je nach Sachverhalt müssen insbesondere Sperrzeiten und eine Mindestlagerkapazität von sechs Monaten berücksichtigt werden.
+    category: Gärrest und Lagerkapazität
+    source_title: Düngeverordnung
+    publisher: Bundesministerium der Justiz und Bundesamt für Justiz
+    source_url: https://www.gesetze-im-internet.de/d_v_2017/__12.html
+    norm_reference: § 12 DüV
+    source_type: regulation
+    retrieved_at: "2026-12-15"
+    applicability: Betriebliche Bilanz, Stoffherkunft, Ausbringungsplanung, Ausnahmen und externe Lagernachweise sind im Einzelfall zu prüfen.
+    authority_level: 4
+    confidence: verified_primary
+    evidence_hints:
+      - Berechnung des Lagerbedarfs und verfügbare Lagerkapazität
+      - Nachweise über anfallende Gärreste, Niederschlag und Restfüllmengen
+      - Vereinbarungen über externe Lagerung oder Verwertung
+    question_ids:
+      - digester_storage
+      - waste_and_digestate
+  - id: TRAS-120
+    title: Technische Regeln für Biogasanlagen
+    summary: Die TRAS 120 konkretisiert den Stand der Sicherheitstechnik für Biogasanlagen einschließlich qualifizierter Verantwortung, Gefahrenanalyse, Membransystemen, Gasführung und Störfallvermeidung.
+    category: Anlagensicherheit und Gas
+    source_title: Technische Regel für Anlagensicherheit 120 – Schutzmaßnahmen gegen das Auftreten von Störfällen bei Biogasanlagen
+    publisher: Kommission für Anlagensicherheit
+    source_url: https://www.kas-bmu.de/files/publikationen/TRAS/TRAS%20%28endgueltige%20Fassung%29/BAnz_AT_21_01_2019_B4.pdf
+    norm_reference: TRAS 120, Ausgabe 2019
+    source_type: technical_rule
+    retrieved_at: "2026-12-15"
+    applicability: Für genehmigungsbedürftige Biogasanlagen im Anwendungsbereich; sinngemäße Empfehlungen und betriebliche Einordnung sind gesondert zu prüfen.
+    authority_level: 3
+    confidence: verified_primary
+    evidence_hints:
+      - Prüf- und Wartungsnachweise für Gasleitungen, Druckbegrenzungen und Notabschaltungen
+      - Fachkunde und Benennung verantwortlicher Personen
+      - Aktuelle Gefährdungs- und Störfallbetrachtung
+    question_ids:
+      - contact
+      - safety
+      - briefing
+  - id: TA-LUFT-2021
+    title: Emissionen und Geruch
+    summary: Die TA Luft 2021 liefert Anforderungen, Ermittlungsgrundsätze und Beurteilungsmaßstäbe für Emissionen und Immissionen, einschließlich Geruch, soweit sie für die Anlage einschlägig ist.
+    category: Luftreinhaltung und Geruch
+    source_title: Technische Anleitung zur Reinhaltung der Luft
+    publisher: Bundesministerium für Umwelt, Naturschutz, nukleare Sicherheit und Verbraucherschutz
+    source_url: https://www.verwaltungsvorschriften-im-internet.de/bsvwvbund_18082021_IGI25025005.htm
+    norm_reference: TA Luft 2021, Allgemeine Anforderungen und Nr. 4
+    source_type: authority_guidance
+    retrieved_at: "2026-12-15"
+    applicability: Einschlägigkeit, Übergangsregeln, Messvorgaben und konkrete Grenzwerte müssen anhand des Anlagentyps und Bescheids geprüft werden.
+    authority_level: 3
+    confidence: verified_primary
+    evidence_hints:
+      - Emissionsmessberichte und Funktionsnachweise von Abluft- oder Gasreinigungsanlagen
+      - Geruchsgutachten oder dokumentierte Geruchshinweise
+      - Betreiberpflichten aus dem Genehmigungsbescheid
+    question_ids:
+      - chp_emissions
+      - emission_limits
+      - observations
+  - id: BIMSCHV-12
+    title: Störfallrechtlicher Schwellenwert-Kontext
+    summary: Die 12. BImSchV regelt Voraussetzungen und Pflichten für Betriebsbereiche nach den dortigen Stofflisten und Schwellenwerten. Die Verordnung allein begründet nicht, dass die fiktive Demoanlage als Betriebsbereich gilt.
+    category: Störfallvorsorge
+    source_title: Zwölfte Verordnung zur Durchführung des Bundes-Immissionsschutzgesetzes
+    publisher: Bundesministerium der Justiz und Bundesamt für Justiz
+    source_url: https://www.gesetze-im-internet.de/bimschv_12_2000/BJNR060310000.html
+    norm_reference: 12. BImSchV
+    source_type: regulation
+    retrieved_at: "2026-12-15"
+    applicability: Nur Kontext für eine separate Schwellenwert- und Stoffmengenprüfung; keine Aussage zur konkreten Einstufung dieser Demoanlage.
+    authority_level: 4
+    confidence: verified_primary
+    evidence_hints:
+      - Vollständige Stoffmengenermittlung und Standortübersicht
+      - Behördliche oder fachkundige Einordnung als Betriebsbereich
+      - Alarm- und Gefahrenabwehrpläne, falls einschlägig
+    question_ids:
+      - safety
+      - briefing
+      - corrective_action
+  - id: DEMO-PERMIT-01
+    title: Fiktiver Genehmigungsbescheid
+    summary: Platzhalter für einen nicht vorhandenen realen Bescheid. Vor produktiver Nutzung vollständig durch den aktuellen, vollständigen Bescheid der konkreten Anlage einschließlich Nebenbestimmungen und genehmigten Unterlagen ersetzen. Es werden keine realen Genehmigungsbedingungen wiedergegeben.
+    category: Standortbezogene Genehmigung
+    source_title: Fiktiver Genehmigungsbescheid
+    publisher: ARGUS Demo
+    norm_reference: DEMO-PERMIT-01
+    source_type: site_specific
+    retrieved_at: "2026-12-15"
+    applicability: nur Demo
+    authority_level: 3
+    confidence: site_specific
+    evidence_hints:
+      - Tatsächlichen aktuellen Genehmigungsbescheid beschaffen
+      - Anlagen, Nebenbestimmungen und Änderungsbescheide vollständig prüfen
+      - Platzhalter nach Prüfung der Echtheit und Zuständigkeit ersetzen
+    question_ids:
+      - permit
+      - modifications
+      - deviation_summary

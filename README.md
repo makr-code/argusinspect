@@ -41,6 +41,15 @@ das Manifest unter `structure`, `presentation` und `storage` sämtliche Vertrags
 Medien-Ablagepfad. Die App legt deren Namen und Ordner daher nicht selbst fest. Es wird ausschließlich
 Format `2` akzeptiert; Pakete ohne deklarative Manifestpfade werden abgewiesen.
 
+Das optionale Manifestfeld `structure.knowledge` kann eine paketgebundene `knowledge.yaml`
+referenzieren. Die Datei enthält streng validierte, unveränderliche Wissensfakten mit Quelle,
+Anwendbarkeit, Autoritätsstufe, Vertrauenskategorie, Nachweishinweisen und vorhandenen
+Prüfpunkt-Referenzen. Externe HTTPS-Quellen sind nur Metadaten; ARGUS ruft sie weder ab noch
+spiegelt sie. Vorhandene Pakete ohne Wissensbasis bleiben gültig. Die bearbeitbare Biogas-Demo
+verwendet amtliche Primärquellen als Recherchebasis und kennzeichnet den Genehmigungsbescheid
+explizit als standortspezifischen Platzhalter. Standortbezogene Genehmigungsbedingungen dürfen
+nicht aus allgemeinen Fakten abgeleitet werden.
+
 Das mitgelieferte v2-Demo-Dataset ist die abgeschlossene Beispielkontrolle
 `ARGUS_INS_2026_0042` der Motocrossanlage Treuenbrietzen. Es enthält eine separate, referenzierte
 Historie aus `ARGUS_INS_2025_0011`, einen Vorbereitungsauftrag für `b03_registerauszug` und ein neues
@@ -51,15 +60,18 @@ Die abgeschlossene Demo-Akte bleibt unverändert; für eine neue Kontrolle kann 
 bearbeitbare Demo-Paket separat importiert werden. Bereits importierte Paketversionen werden nicht
 überschrieben. Die aktualisierte bearbeitbare Demo trägt Paket- und Checklistenfassung `1.4` und kann
 neben der bisherigen Fassung `1.0` importiert werden.
-Die aktuelle Fassung `1.4` demonstriert Fragetexte mit Absätzen, Fettdruck, Kursivschrift,
-einfachen Listen und einem eingebetteten Paketbild sowie die Kategorien `Bereich`, `Thema` und
-`Dokumentation`.
+Die aktuelle Fassung `1.4` demonstriert eine fiktive BImSchG-Biogasanlage mit Betriebsbereichen,
+Genehmigung, Nebenbestimmungen, Nachweisen und Abweichungen. Fragetexte verwenden Absätze, Fettdruck,
+Kursivschrift, Listen, ein eingebettetes Paketbild sowie Kategorien direkt in `checklist.yaml`.
+Ihre Wissensbasis zeigt die verknüpften Rechts- und Fachquellen einklappbar in aktiven und
+archivierten Kontrollen; der Tagfilter begrenzt aktive Wissenseinträge auf sichtbare Prüfpunkte.
+Der Hinweis „Wissensbasis, keine Rechtsberatung; aktuellen Bescheid und Rechtsstand prüfen.“
+ist Teil der Darstellung. Produktiv verwendete Bescheid- und Standortangaben müssen ersetzt und
+fachrechtlich geprüft werden.
 
-`structure.tag_definitions` kann optional auf eine `tags.yaml` mit `schema_version: "1.0"` zeigen.
-Sie definiert Kategorien und Tags paketweit; Fragen referenzieren sie als `kategorie.tag`. Innerhalb
-einer Kategorie wird bei Auswahl von mehreren Tags entweder mit `multi_select: true` ODER verknüpft
-und bei gefilterter Suche über mehrere Kategorien UND verknüpft. Tags werden nicht zur Laufzeit
-angelegt. Fehlt die Dateiangabe, bleiben ältere Pakete vollständig kompatibel und enthalten keine Tags.
+Die optionale Liste `tag_categories` in `checklist.yaml` definiert Kategorien und Tags direkt am
+Prüfkonzept; Fragen referenzieren sie als `kategorie.tag`. `multi_select` steuert, ob mehrere Tags
+einer Kategorie erlaubt sind.
 
 Zugelassen sind JPEG, PNG, WebP, HEIC, MP4, MOV, M4A, MP3, WAV, OGG, PDF, TXT und CSV. Die YAML-Dateien
 können in beliebigen sicheren Unterordnern liegen. Nicht referenzierte Dateien müssen sich innerhalb
