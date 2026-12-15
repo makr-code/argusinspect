@@ -186,7 +186,12 @@ vorhandenen Prüfpunkt ihrer ursprünglichen Kontrolle zugeordnet oder verworfen
 Zuordnung gelten dieselben Ziel-, Größen-, Dateityp- und Prüfsummenregeln wie bei regulären
 Aufnahmen. Nicht zugeordnete Dateien werden nicht exportiert; abgeschlossene Kontrollen können
 nur verworfen, aber nicht mehr verändert werden. Leere Abbruchdateien werden beim nächsten
-Abgleich bereinigt.
+Abgleich bereinigt. Foto- und Videoaufnahmen werden über die systemseitigen Android-Verträge
+erfasst und benötigen deshalb keine Kamera-Berechtigung der App. Sprachnotizen benötigen die
+Mikrofonberechtigung. Wird diese abgelehnt, bietet die App abhängig vom Android-Berechtigungszustand
+eine erneute Anfrage oder den direkten Weg zu den App-Einstellungen an; Abbrechen bleibt möglich.
+Ändert sich während der Berechtigungsabfrage die ausgewählte beziehungsweise schreibbare Kontrolle,
+wird die alte Aufnahme ausdrücklich als veraltet verworfen und nicht gestartet.
 
 ## Stand und Einschränkungen
 

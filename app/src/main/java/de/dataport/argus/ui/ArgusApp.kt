@@ -1,10 +1,15 @@
 package de.dataport.argus.ui
 
 import android.Manifest
+import android.app.Activity
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.media.MediaRecorder
 import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,6 +75,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -127,6 +133,12 @@ private data class InspectionMetadataRequest(
     val expectedLastModifiedAt: String
 )
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 fun ArgusApp(
     windowSizeClass: WindowSizeClass,
@@ -175,6 +187,7 @@ fun ArgusApp(
     var permissionInspectionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var permissionQuestionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var permissionFindingTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var audioPermissionDialog by rememberSaveable { mutableStateOf<AudioPermissionDialogState?>(null) }
     var recordingVoice by remember { mutableStateOf(false) }
     var pendingVoiceMediaFileName by remember { mutableStateOf<String?>(null) }
     var pendingVoiceMediaInspectionId by remember { mutableStateOf<String?>(null) }
@@ -202,6 +215,8 @@ fun ArgusApp(
             progress.all { it.inspectionId == active.inspectionId }
     } == true
     val readOnly = visibleInspection?.status == "completed"
+    val requestedInspectionIdState = rememberUpdatedState(requestedInspectionId)
+    val readOnlyState = rememberUpdatedState(readOnly)
     LaunchedEffect(visibleInspection?.inspectionId, readOnly) {
         if (readOnly || mediaRetargetRequest?.inspectionId != visibleInspection?.inspectionId) {
             mediaRetargetRequest = null
@@ -294,50 +309,116 @@ fun ArgusApp(
     ) { uri ->
         if (uri != null) vm.exportDiagnostics(uri)
     }
-    val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val target = permissionInspectionTarget?.let {
-            MediaTarget(it, permissionQuestionTarget, permissionFindingTarget)
-        }
+    fun currentPermissionTarget(): MediaTarget? = permissionInspectionTarget?.let {
+        MediaTarget(it, permissionQuestionTarget, permissionFindingTarget)
+    }
+
+    fun clearPermissionTarget() {
         permissionInspectionTarget = null
         permissionQuestionTarget = null
         permissionFindingTarget = null
-        if (granted && target != null && visibleInspection?.inspectionId == target.inspectionId && !readOnly) {
-            captureReservationPending = true
-            vm.reserveCaptureFile(
-                target,
-                "m4a",
-                onReserved = { destination ->
-                    captureReservationPending = false
-                    runCatching {
-                        voiceTarget = target
-                        voiceFile = destination.first
-                        val recorder = MediaRecorder()
-                        voiceRecorder = recorder
-                        recorder.apply {
-                            setAudioSource(MediaRecorder.AudioSource.MIC)
-                            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                            setOutputFile(destination.first.absolutePath)
-                            prepare()
-                            start()
-                        }
-                        recordingVoice = true
-                    }.onFailure {
-                        runCatching { voiceRecorder?.release() }
-                        voiceRecorder = null
-                        voiceFile = null
-                        recordingVoice = false
-                        vm.reconcilePendingMedia()
-                        Toast.makeText(
-                            context,
-                            (it.message ?: "Sprachnotiz konnte nicht gestartet werden.") +
-                                "\nNicht leere Aufnahmen sind anschließend wiederherstellbar.",
-                            Toast.LENGTH_LONG
-                        ).show()
+    }
+
+    fun clearPermissionRequest() {
+        clearPermissionTarget()
+        audioPermissionDialog = null
+    }
+
+    fun permissionTargetStillValid(target: MediaTarget) =
+        requestedInspectionIdState.value == target.inspectionId &&
+            (visibleInspection == null || !readOnlyState.value)
+
+    fun startReservedVoice(target: MediaTarget) {
+        captureReservationPending = true
+        vm.reserveCaptureFile(
+            target,
+            "m4a",
+            onReserved = { destination ->
+                captureReservationPending = false
+                if (!permissionTargetStillValid(target)) {
+                    vm.reconcilePendingMedia()
+                    audioPermissionDialog = AudioPermissionDialogState.STALE
+                    return@reserveCaptureFile
+                }
+                runCatching {
+                    voiceTarget = target
+                    voiceFile = destination.first
+                    val recorder = MediaRecorder()
+                    voiceRecorder = recorder
+                    recorder.apply {
+                        setAudioSource(MediaRecorder.AudioSource.MIC)
+                        setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                        setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                        setOutputFile(destination.first.absolutePath)
+                        prepare()
+                        start()
                     }
-                },
-                onFailed = { captureReservationPending = false }
+                    recordingVoice = true
+                }.onFailure {
+                    runCatching { voiceRecorder?.release() }
+                    voiceRecorder = null
+                    voiceFile = null
+                    voiceTarget = null
+                    recordingVoice = false
+                    vm.reconcilePendingMedia()
+                    Toast.makeText(
+                        context,
+                        (it.message ?: "Sprachnotiz konnte nicht gestartet werden.") +
+                            "\nNicht leere Aufnahmen sind anschließend wiederherstellbar.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            },
+            onFailed = { captureReservationPending = false }
+        )
+    }
+
+    val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val target = currentPermissionTarget()
+        val shouldShowRationale = context.findActivity()?.let {
+            ActivityCompat.shouldShowRequestPermissionRationale(
+                it,
+                Manifest.permission.RECORD_AUDIO
             )
+        } == true
+        when (
+            decideAudioPermission(
+                granted,
+                shouldShowRationale,
+                target != null && permissionTargetStillValid(target)
+            )
+        ) {
+            AudioPermissionOutcome.GRANT_START -> {
+                val grantedTarget = requireNotNull(target)
+                clearPermissionRequest()
+                startReservedVoice(grantedTarget)
+            }
+            AudioPermissionOutcome.DENY_RETRY ->
+                audioPermissionDialog = AudioPermissionDialogState.RETRY
+            AudioPermissionOutcome.DENY_SETTINGS ->
+                audioPermissionDialog = AudioPermissionDialogState.SETTINGS
+            AudioPermissionOutcome.DENY_STALE -> {
+                clearPermissionTarget()
+                audioPermissionDialog = AudioPermissionDialogState.STALE
+            }
+        }
+    }
+
+    fun launchAudioPermissionRequest(target: MediaTarget) {
+        if (permissionInspectionTarget != null) {
+            Toast.makeText(context, "Die Mikrofonberechtigung wird bereits geprüft.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        permissionInspectionTarget = target.inspectionId
+        permissionQuestionTarget = target.questionId
+        permissionFindingTarget = target.findingId
+        runCatching { audioPermission.launch(Manifest.permission.RECORD_AUDIO) }.onFailure {
+            clearPermissionRequest()
+            Toast.makeText(
+                context,
+                it.message ?: "Die Mikrofonberechtigung konnte nicht angefragt werden.",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
     val selectedPackage = remember(
@@ -425,15 +506,7 @@ fun ArgusApp(
                 Toast.makeText(context, "Die Mikrofonberechtigung wird bereits geprüft.", Toast.LENGTH_SHORT).show()
                 return
             }
-            permissionInspectionTarget = target.inspectionId
-            permissionQuestionTarget = target.questionId
-            permissionFindingTarget = target.findingId
-            runCatching { audioPermission.launch(Manifest.permission.RECORD_AUDIO) }.onFailure {
-                permissionInspectionTarget = null
-                permissionQuestionTarget = null
-                permissionFindingTarget = null
-                Toast.makeText(context, it.message, Toast.LENGTH_LONG).show()
-            }
+            launchAudioPermissionRequest(target)
         }
     }
 
@@ -453,6 +526,53 @@ fun ArgusApp(
 
     ArgusTheme {
         MediaAccessDialogs(selectedAttachment) { selectedAttachment = null }
+        audioPermissionDialog?.let { state ->
+            AudioPermissionDialog(
+                state = state,
+                onRetry = {
+                    val target = currentPermissionTarget()
+                    if (target == null || !permissionTargetStillValid(target)) {
+                        clearPermissionTarget()
+                        audioPermissionDialog = AudioPermissionDialogState.STALE
+                    } else {
+                        audioPermissionDialog = null
+                        runCatching {
+                            audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        }.onFailure {
+                            clearPermissionRequest()
+                            Toast.makeText(
+                                context,
+                                it.message ?: "Die Mikrofonberechtigung konnte nicht erneut angefragt werden.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                },
+                onOpenSettings = {
+                    val target = currentPermissionTarget()
+                    clearPermissionRequest()
+                    if (target != null && !permissionTargetStillValid(target)) {
+                        audioPermissionDialog = AudioPermissionDialogState.STALE
+                    } else {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null)
+                                )
+                            )
+                        }.onFailure {
+                            Toast.makeText(
+                                context,
+                                it.message ?: "Die App-Einstellungen konnten nicht geöffnet werden.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                },
+                onDismiss = ::clearPermissionRequest
+            )
+        }
         if (message != null) AlertDialog(
             onDismissRequest = vm::clearMessage,
             title = { Text("Hinweis") }, text = { Text(message.orEmpty()) },
