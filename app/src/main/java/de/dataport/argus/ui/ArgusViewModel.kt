@@ -30,6 +30,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -78,6 +80,11 @@ class ArgusViewModel @Inject constructor(
 ) : AndroidViewModel(app) {
     val packages = repository.packages.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val inspections = repository.inspections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    internal val dashboard = combine(repository.packages, repository.inspections) { currentPackages, currentInspections ->
+        DashboardUiState.Content(dashboardSnapshot(currentInspections, currentPackages)) as DashboardUiState
+    }.catch { error ->
+        emit(DashboardUiState.Error(error.message ?: "Dashboard-Daten konnten nicht geladen werden."))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardUiState.Loading)
     private val selectedId = savedStateHandle.getStateFlow<String?>("selectedInspectionId", null)
     val inspection = selectedId.flatMapLatest { it?.let(dao::inspection) ?: flowOf(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)

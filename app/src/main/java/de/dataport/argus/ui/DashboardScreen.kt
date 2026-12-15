@@ -8,21 +8,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import de.dataport.argus.data.local.ChecklistPackageEntity
-import de.dataport.argus.data.local.InspectionEntity
 import de.dataport.argus.domain.model.ChecklistPackage
 
 @Composable
 internal fun DashboardScreen(
-    inspections: List<InspectionEntity>,
-    packages: List<ChecklistPackageEntity>,
+    state: DashboardUiState,
+    networkStatus: NetworkStatus,
     onOpenInspection: (String) -> Unit,
     onStartPackage: (ChecklistPackage) -> Unit,
     onShowDrafts: () -> Unit,
@@ -30,13 +28,34 @@ internal fun DashboardScreen(
     onShowPackages: () -> Unit,
     onShowSync: () -> Unit
 ) {
-    val snapshot = remember(inspections, packages) { dashboardSnapshot(inspections, packages) }
+    when (state) {
+        DashboardUiState.Loading -> {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Arbeitsübersicht", style = MaterialTheme.typography.headlineMedium)
+                CircularProgressIndicator()
+                Text("Lokaler Arbeitsstand wird geladen …")
+            }
+            return
+        }
+        is DashboardUiState.Error -> {
+            DashboardCard("Arbeitsübersicht konnte nicht geladen werden") {
+                Text(state.message, color = MaterialTheme.colorScheme.error)
+                Text("Die Navigation und vorhandenen lokalen Detailansichten bleiben verfügbar.")
+            }
+            return
+        }
+        is DashboardUiState.Content -> Unit
+    }
+    val snapshot = state.snapshot
     Column(
         modifier = Modifier.padding(bottom = 80.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("Arbeitsübersicht", style = MaterialTheme.typography.headlineMedium)
-        Text("Lokaler Arbeitsstand und nächste sinnvolle Aktionen.")
+        Text(
+            if (networkStatus == NetworkStatus.ONLINE) "Online · lokale Arbeitskopie"
+            else "Offline · lokale Arbeitskopie weiterhin verfügbar"
+        )
 
         DashboardStats(snapshot, onShowDrafts, onShowCompleted, onShowPackages, onShowSync)
 
@@ -49,7 +68,7 @@ internal fun DashboardScreen(
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         WorkingPackages(snapshot, onStartPackage, onShowPackages)
-                        SyncStatus(snapshot, onShowSync)
+                        SyncStatus(snapshot, networkStatus, onShowSync)
                     }
                 }
             } else {
@@ -57,7 +76,7 @@ internal fun DashboardScreen(
                     ActiveInspections(snapshot, onOpenInspection, onShowDrafts)
                     WorkingPackages(snapshot, onStartPackage, onShowPackages)
                     RecentCompletions(snapshot, onOpenInspection, onShowCompleted)
-                    SyncStatus(snapshot, onShowSync)
+                    SyncStatus(snapshot, networkStatus, onShowSync)
                 }
             }
         }
@@ -159,8 +178,13 @@ private fun RecentCompletions(
 }
 
 @Composable
-private fun SyncStatus(snapshot: DashboardSnapshot, onShowAll: () -> Unit) {
+private fun SyncStatus(
+    snapshot: DashboardSnapshot,
+    networkStatus: NetworkStatus,
+    onShowAll: () -> Unit
+) {
     DashboardCard("Synchronisation") {
+        Text(if (networkStatus == NetworkStatus.ONLINE) "Netzwerkverbindung vorhanden." else "Keine validierte Netzwerkverbindung.")
         Text(
             if (snapshot.unsyncedCount == 0) "Alle lokalen Kontrollen sind als synchronisiert markiert."
             else "${snapshot.unsyncedCount} Kontrolle(n) sind nicht synchronisiert."

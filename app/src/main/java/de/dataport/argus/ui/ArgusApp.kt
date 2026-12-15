@@ -73,6 +73,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -126,6 +127,9 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
     val message by vm.message.collectAsState()
     val summaryDraft by vm.summaryDraft.collectAsState()
     val summaryBusy by vm.summaryBusy.collectAsState()
+    val dashboard by vm.dashboard.collectAsState()
+    val networkObserver = remember(context) { NetworkStatusObserver(context) }
+    val networkStatus by networkObserver.status.collectAsStateWithLifecycle(NetworkStatus.OFFLINE)
     var pendingPackage by remember { mutableStateOf<ChecklistPackage?>(null) }
     var selectedAttachment by remember { mutableStateOf<MediaAccessItem?>(null) }
     var archivePackageId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -425,8 +429,8 @@ fun ArgusApp(vm: ArgusViewModel = hiltViewModel()) {
             composable("home") {
                 Page("ARGUS", showTitle = false) {
                     DashboardScreen(
-                        inspections = inspections,
-                        packages = packages,
+                        state = dashboard,
+                        networkStatus = networkStatus,
                         onOpenInspection = { id ->
                             requestedInspectionId = id
                             inspectionBeforeStart = null
@@ -783,12 +787,6 @@ private val overallAssessments = listOf(
     "Verdacht auf ungenehmigte Änderung",
     "Fachbehörde beteiligen"
 )
-
-private fun android.content.Context.hasNetworkConnection(): Boolean = runCatching {
-    val manager = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-    manager.activeNetwork?.let(manager::getNetworkCapabilities)
-        ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-}.getOrDefault(false)
 
 @Composable
 private fun Page(

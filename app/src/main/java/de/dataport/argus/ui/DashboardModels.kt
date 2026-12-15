@@ -3,6 +3,17 @@ package de.dataport.argus.ui
 import de.dataport.argus.data.local.ChecklistPackageEntity
 import de.dataport.argus.data.local.InspectionEntity
 
+internal sealed interface DashboardUiState {
+    data object Loading : DashboardUiState
+    data class Content(val snapshot: DashboardSnapshot) : DashboardUiState
+    data class Error(val message: String) : DashboardUiState
+}
+
+internal enum class NetworkStatus {
+    ONLINE,
+    OFFLINE
+}
+
 internal data class DashboardSnapshot(
     val activeInspections: List<InspectionOverviewItem>,
     val completedInspections: List<InspectionOverviewItem>,
