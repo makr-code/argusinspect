@@ -2,7 +2,6 @@ package de.dataport.argus.ai
 
 import android.content.Context
 import com.google.ai.edge.litertlm.Backend
-import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
@@ -35,19 +34,19 @@ class LiteRtAssistantService @Inject constructor(
     private val dispatcher = Dispatchers.IO.limitedParallelism(1)
 
     override suspend fun answer(request: AiAssistantRequest): AiAnswer = mutex.withLock {
-        val capability = capabilityService.availability(request.model.id)
-        if (capability !is AiRuntimeAvailability.Available) {
-            return@withLock AiAnswer(
-                text = "Kein nutzbares lokales KI-Modell verfügbar. Keine KI-Antwort erzeugt.",
-                citations = emptyList(),
-                toolCalls = emptyList(),
-                abstained = true,
-                skillId = request.skill.id,
-                skillLabel = request.skill.label,
-                outputMode = request.skill.outputMode
-            )
-        }
         withContext(dispatcher) {
+            val capability = capabilityService.availability(request.model.id)
+            if (capability !is AiRuntimeAvailability.Available) {
+                return@withContext AiAnswer(
+                    text = "Kein nutzbares lokales KI-Modell verfügbar. Keine KI-Antwort erzeugt.",
+                    citations = emptyList(),
+                    toolCalls = emptyList(),
+                    abstained = true,
+                    skillId = request.skill.id,
+                    skillLabel = request.skill.label,
+                    outputMode = request.skill.outputMode
+                )
+            }
             withTimeout(ASSISTANT_TIMEOUT_MS) {
                 runAssistant(request, capability.model)
             }
@@ -71,11 +70,17 @@ class LiteRtAssistantService @Inject constructor(
             engine = Engine(
                 EngineConfig(
                     modelPath = model.path,
-                    backend = Backend.CPU(),
+                    backend = Backend.CPU(threadCount = liteRtCpuThreadCount()),
                     cacheDir = cache.absolutePath
                 )
             )
-            engine.initialize()
+            runCatching { engine.initialize() }.getOrElse { failure ->
+                throw IllegalStateException(
+                    "LiteRT-LM konnte das Modell nicht initialisieren: " +
+                        (failure.message ?: failure.javaClass.simpleName),
+                    failure
+                )
+            }
             val conversation = engine.createConversation(
                 ConversationConfig(
                     systemInstruction = Contents.of(buildSystemPrompt(request.skill)),
@@ -92,8 +97,8 @@ class LiteRtAssistantService @Inject constructor(
             }
             validateAssistantResponse(raw, tools.snapshot(), request.skill)
         } finally {
-            engine?.close()
-            cache.deleteRecursively()
+            engine?.let { runCatching { it.close() } }
+            runCatching { cache.deleteRecursively() }
         }
     }
 
@@ -101,6 +106,7 @@ class LiteRtAssistantService @Inject constructor(
         suspendCancellableCoroutine { continuation ->
             var finalMessage: Message? = null
             val streamed = StringBuilder()
+            val callbackLock = Any()
             continuation.invokeOnCancellation {
                 runCatching { conversation.cancelProcess() }
             }
@@ -108,21 +114,21 @@ class LiteRtAssistantService @Inject constructor(
                 prompt,
                 object : MessageCallback {
                     override fun onMessage(message: Message) {
-                        finalMessage = message
-                        message.contents.contents.filterIsInstance<Content.Text>().forEach {
-                            streamed.append(it.text)
+                        val emitted = message.argusText()
+                        if (emitted.isNotEmpty()) {
+                            synchronized(callbackLock) {
+                                finalMessage = message
+                                streamed.append(emitted)
+                            }
                         }
                     }
 
                     override fun onDone() {
                         if (!continuation.isActive) return
-                        val finalText = finalMessage
-                            ?.contents
-                            ?.contents
-                            ?.filterIsInstance<Content.Text>()
-                            ?.joinToString("") { it.text }
-                            .orEmpty()
-                        continuation.resume(finalText.ifBlank { streamed.toString() })
+                        val finalText = synchronized(callbackLock) {
+                            streamed.toString().ifBlank { finalMessage?.argusText().orEmpty() }
+                        }
+                        continuation.resume(finalText)
                     }
 
                     override fun onError(throwable: Throwable) {
@@ -133,7 +139,7 @@ class LiteRtAssistantService @Inject constructor(
         }
 
     private companion object {
-        const val ASSISTANT_TIMEOUT_MS = 60_000L
+        const val ASSISTANT_TIMEOUT_MS = 5 * 60_000L
         const val ASSISTANT_TOKEN_LIMIT = 512
     }
 

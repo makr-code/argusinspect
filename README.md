@@ -17,12 +17,34 @@ Das Projekt öffnen, Gradle synchronisieren und die Konfiguration `app` starten.
 Für den ersten Build werden Zugriff auf Google Maven, Maven Central und die Gradle-Distribution benötigt.
 Mindestens Android 8.0 (API 26) ist erforderlich.
 
+## Komponenteninstallation
+
+Beim ersten Dashboard-Start prüft ARGUS ohne vollständigen Download, ob das unter
+`installers/manifest.yaml` festgelegte LiteRT-LM-Modell und passende GitHub-Release-Pakete verfügbar
+sind. Das Modell ist revisionsgebunden, 2.5 GB groß, unter Apache-2.0 verfügbar und wird vor jeder
+Installation per SHA-256 verifiziert. Der Download startet nie stillschweigend: Größe, mobile
+Datennutzung und Modelllizenz müssen ausdrücklich bestätigt werden. „Später / offline weiter“
+bleibt persistent und blockiert keine App-Funktion.
+
+Teil-Downloads liegen als private `.part`-Dateien im App-Cache und können nach Abbruch über die
+Verwaltungsseite „Installationen“ fortgesetzt werden. HTTPS-Ziele, exakte Größen, HTTP-Range-Antworten
+und SHA-256-Prüfsummen werden erzwungen. Release-Pakete müssen als `*.arguspkg.zip` veröffentlicht
+werden und eine gleichnamige `.sha256`-Begleitdatei besitzen. Sie durchlaufen nach dem Download den
+regulären, strikt validierenden ARGUS-Paketimport. Ohne Netzwerk oder ohne veröffentlichtes Release
+bleibt die App offline nutzbar; derzeitige Nichtverfügbarkeit wird als solches angezeigt.
+
+Das stabile Content-Release `content-v1.0.0` enthält zwei parser-validierte Pakete:
+`argus-agent-skills-1.0.arguspkg.zip` für lokale, zitationspflichtige Skill-Overlays und
+`argus-bimschg-law-1.0.arguspkg.zip` für BImSchG, AwSV, DüV, 12. BImSchV, TA Luft 2021 und TRAS 120.
+ARGUS erkennt und installiert mehrere passende Assets desselben GitHub-Releases.
+
 ## LiteRT-LM-Diagnose (Phase 0)
 
 Debug-Builds enthalten unter „Verwaltung → LiteRT-LM-Benchmark“ eine ausschließlich lokale
-CPU-Diagnose. Die App bündelt kein Modell, lädt keine Modelle herunter und sendet weder Prompts noch
-ARGUS-Daten an einen Dienst. Ein Betreiber kann über die Android-Dateiauswahl oder durch ADB ein
-`.litertlm`-Modell in `filesDir/models` bereitstellen. Importierte Modelle bleiben im privaten
+CPU-Diagnose. Die App bündelt kein Modell und sendet weder Prompts noch ARGUS-Daten an einen Dienst.
+Der gepinnte Installer lädt ein Modell ausschließlich nach Bestätigung herunter; alternativ kann ein
+Betreiber über die Android-Dateiauswahl oder durch ADB ein `.litertlm`-Modell in
+`filesDir/models` bereitstellen. Importierte Modelle bleiben im privaten
 App-Speicher, werden auf 8 GiB begrenzt und vor dem atomaren Umbenennen gegen eine vom Betreiber
 angegebene SHA-256-Prüfsumme verifiziert. Die geprüfte Prüfsumme wird als private, vertrauenswürdige
 Sidecar-Datei `<modell>.sha256` gespeichert; Katalog und Benchmark lesen sie statt eine neue
@@ -45,22 +67,30 @@ abgeschlossene Initialisierung, TTFT, positiver Decode-Durchsatz, gültiges JSON
 erwarteten Tools. Fehlen Läufe oder sind alle gesperrt, gibt es keinen Gewinner. Die Matrix ist nur
 Diagnose und trifft ausdrücklich keine automatische Produktiv-Modellauswahl.
 
-Dieser Eintrag existiert nur in Debug-Navigation und ist keine Produktivfunktion. Release-Builds
-bündeln weder die LiteRT-LM-Laufzeit noch native LiteRT-LM-Dateien und behalten die bisher
-unterstützten ABIs.
+Auf einem verwalteten Pixel 9 API 36 wurden mit LiteRT-LM 0.20.1 drei vollständige Serienläufe des
+Hugging-Face-Modells `gemma-4-E2B-it.litertlm` ausgeführt. Initialisierung und erster Token waren
+verfügbar; die strikten End-to-End-Gates für exakte Ausgabe, strukturiertes JSON und Tool-Auswahl
+wurden nicht erfüllt. Daher wurde keine automatische Produktiv-Modellauswahl aktiviert. Die
+Ergebnisse des x86_64-Emulators sind Gerätebenchmarks und nicht auf physische arm64-Hardware
+übertragbar.
 
-Der Debug-Benchmark unterstützt ausschließlich `arm64-v8a` und `x86_64`. LiteRT-LM 0.18.0 wird
+Dieser Benchmark-Eintrag existiert nur in der Debug-Navigation. Die LiteRT-LM-Laufzeit und die
+nativen Dateien werden auch in Release-Builds ausgeliefert, damit die persistente lokale
+Assistenzfläche in der regulären App nutzbar ist.
+
+Der Debug-Benchmark unterstützt ausschließlich `arm64-v8a` und `x86_64`. LiteRT-LM 0.20.1 wird
 unter Apache-2.0 vertrieben; Hinweise zu Laufzeit- und Modelllizenzen stehen in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## Lokaler agentischer Assistent (Phase 1)
 
-Debug-Builds bieten unter „Kontrollen → Lokaler KI-Assistent“ zusätzlich einen ausschließlich
-lesenden Versuch mit dem Paket der aktuell ausgewählten Kontrolle. Die deterministische,
-embeddingfreie Suche arbeitet auf Paketwissen, Abschnitten, Fragen und Tag-Beschriftungen; sie ist
-auch ohne KI-Laufzeit in `main` kompilierbar. LiteRT-LM erhält nur eine eng begrenzte Tool-Liste:
-Wissenssuche, Fragensuche, Tag-Liste und eine datensparsame Kontrollübersicht. Schreibzugriffe,
-Abschluss, Löschung, DAOs, Netzwerk und Cloud sind für diese Tools nicht vorhanden.
+Der ARGUS-Assistent ist als persistente Eingabeleiste am unteren Rand in jeder Hauptansicht
+integriert. Oberhalb davon erscheinen bei Bedarf Gesprächsblasen, Arbeitsanimation, recherchierte
+Quellen und editierbare Entwürfe, ohne den laufenden Prüfprozess zu verdecken. Er arbeitet mit dem
+Paket der aktuell ausgewählten Kontrolle. Die deterministische, embeddingfreie Suche nutzt
+Paketwissen, Abschnitte, Fragen und Tag-Beschriftungen. LiteRT-LM erhält nur eine eng begrenzte
+Tool-Liste: Wissenssuche, Fragensuche, Tag-Liste und eine datensparsame Kontrollübersicht.
+Schreibzugriffe, Abschluss, Löschung, DAOs, Netzwerk und Cloud sind für diese Tools nicht vorhanden.
 
 Die Oberfläche importiert, löscht oder speichert über den Assistenten weder Modelle noch Antworten.
 Prompts und Antworten bleiben nicht persistent. Ohne installiertes beziehungsweise nutzbares
@@ -68,7 +98,8 @@ Modell wird keine KI-Antwort erzeugt. Sachliche Antworten werden verworfen, wenn
 oder eine nicht aus den tatsächlichen Tool-Ergebnissen stammende Zitier-ID liefert. Bei einer
 Enthaltung bleiben Zitate leer. Die Ausgabe darf die lokale Wissensbasis nicht durch erfundene
 Normen oder Quellen ergänzen; insbesondere ersetzt sie weder Genehmigungsbescheid noch fachrechtliche
-Prüfung. Die Produktionsroute ist in Release-Builds nicht vorhanden.
+Prüfung. Vorschläge werden erst nach bearbeitbarer Prüfung und separater Benutzerbestätigung
+gespeichert.
 
 ## Aufbau
 

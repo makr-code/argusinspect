@@ -49,6 +49,24 @@ class ArgusRepository @Inject constructor(
         } ?: error("Die Datei kann nicht geöffnet werden.")
     }
 
+    suspend fun importPackageFile(file: File): Unit = diagnosticLogger.track(
+        DiagnosticOperation.PACKAGE_IMPORT,
+        listOf(
+            DiagnosticDetailValue.sourceFile(),
+            DiagnosticDetailValue.packageFormatArgusZip()
+        )
+    ) {
+        withContext(Dispatchers.IO) {
+            require(file.isFile && !java.nio.file.Files.isSymbolicLink(file.toPath())) {
+                "Das heruntergeladene Paketarchiv ist ungültig."
+            }
+            require(file.length() in 1..MAX_SOURCE_ARCHIVE_BYTES) {
+                "Das ZIP-Paket ist leer oder zu groß."
+            }
+            importArchive(file)
+        }
+    }
+
     suspend fun importZip(uri: Uri, password: CharArray? = null): Unit = diagnosticLogger.track(
         DiagnosticOperation.PACKAGE_IMPORT,
         listOf(
@@ -141,11 +159,17 @@ class ArgusRepository @Inject constructor(
     }
 
     private suspend fun savePackage(value: ChecklistPackage, sourceArchive: File) {
+        val digest = sha256(sourceArchive)
         val existing = dao.getPackage(value.packageId, value.packageVersion)
         if (existing != null && (existing.archivePath.isNotBlank() || existing.archiveSha256.isNotBlank())) {
+            if (existing.archiveSha256 == digest &&
+                existing.archivePath.isNotBlank() &&
+                File(existing.archivePath).isFile
+            ) {
+                return
+            }
             error("Diese Paketversion wurde bereits importiert.")
         }
-        val digest = sha256(sourceArchive)
         val archiveDirectory = File(context.filesDir, "packages").apply {
             check(exists() || mkdirs()) { "Der Paketarchivordner kann nicht erstellt werden." }
         }

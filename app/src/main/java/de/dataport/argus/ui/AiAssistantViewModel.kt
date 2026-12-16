@@ -19,10 +19,12 @@ import de.dataport.argus.ai.GlobalSkillRepository
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class AiAssistantUiState(
     val packageId: String? = null,
@@ -34,7 +36,14 @@ data class AiAssistantUiState(
     val selectedSkill: SkillDefinition = SkillPolicy.READ_ONLY_FALLBACK,
     val running: Boolean = false,
     val answer: AiAnswer? = null,
-    val error: String? = null
+    val error: String? = null,
+    val messages: List<AiAssistantChatMessage> = emptyList()
+)
+
+data class AiAssistantChatMessage(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val query: String? = null,
+    val answer: AiAnswer? = null
 )
 
 @HiltViewModel
@@ -67,9 +76,13 @@ class AiAssistantViewModel @Inject constructor(
         ) {
             return
         }
+        val scopeChanged = this.packageData?.packageId != packageData?.packageId ||
+            this.packageData?.packageVersion != packageData?.packageVersion ||
+            this.inspectionContext?.inspectionId != inspectionContext?.inspectionId
         this.packageData = packageData
         this.inspectionContext = inspectionContext
         this.activeQuestion = activeQuestion
+        if (!scopeChanged) return
         scopeGeneration++
         answerJob?.cancel()
         answerJob = null
@@ -79,28 +92,30 @@ class AiAssistantViewModel @Inject constructor(
                 packageTitle = packageData?.title,
                 selectedSkill = selectSkill(packageData?.skills.orEmpty(), it.query),
                 answer = null,
-                error = null
+                error = null,
+                messages = emptyList(),
+                running = false
             )
         }
     }
 
     fun refreshModels() {
         viewModelScope.launch {
-            val models = modelCatalog.listModels()
+            val models = withContext(Dispatchers.IO) { modelCatalog.listModels() }
             val selected = mutableState.value.selectedModelId
                 ?.takeIf { id -> models.any { it.id == id } }
                 ?: models.firstOrNull()?.id
             mutableState.update {
                 it.copy(models = models, selectedModelId = selected, answer = null, error = null)
             }
-            updateAvailability(selected)
+            updateAvailabilityAsync(selected)
         }
     }
 
     fun selectModel(id: String) {
         if (mutableState.value.running) return
         mutableState.update { it.copy(selectedModelId = id, answer = null, error = null) }
-        updateAvailability(id)
+        updateAvailabilityAsync(id)
     }
 
     fun updateQuery(query: String) {
@@ -139,7 +154,14 @@ class AiAssistantViewModel @Inject constructor(
         }
         val generation = ++scopeGeneration
         answerJob = viewModelScope.launch {
-            mutableState.update { it.copy(running = true, answer = null, error = null) }
+            mutableState.update {
+                it.copy(
+                    running = true,
+                    answer = null,
+                    error = null,
+                    messages = it.messages + AiAssistantChatMessage(query = current.query.trim())
+                )
+            }
             runCatching {
                 assistant.answer(
                     AiAssistantRequest(
@@ -153,7 +175,13 @@ class AiAssistantViewModel @Inject constructor(
                 )
             }.onSuccess { answer ->
                 if (generation == scopeGeneration) {
-                    mutableState.update { it.copy(running = false, answer = answer) }
+                    mutableState.update {
+                        it.copy(
+                            running = false,
+                            answer = answer,
+                            messages = it.messages + AiAssistantChatMessage(answer = answer)
+                        )
+                    }
                 }
             }.onFailure { failure ->
                 if (generation != scopeGeneration) return@onFailure
@@ -176,13 +204,27 @@ class AiAssistantViewModel @Inject constructor(
         mutableState.update { state ->
             state.copy(answer = state.answer?.copy(
                 proposals = state.answer.proposals.filterNot { it.proposalId == proposalId }
-            ))
+            ),
+                messages = state.messages.map { message ->
+                    val answer = message.answer ?: return@map message
+                    message.copy(
+                        answer = answer.copy(
+                            proposals = answer.proposals.filterNot { it.proposalId == proposalId }
+                        )
+                    )
+                }
+            )
         }
     }
 
-    private fun updateAvailability(modelId: String?) {
-        mutableState.update {
-            it.copy(availability = capabilityService.availability(modelId))
+    private fun updateAvailabilityAsync(modelId: String?) {
+        viewModelScope.launch {
+            val availability = withContext(Dispatchers.IO) {
+                capabilityService.availability(modelId)
+            }
+            mutableState.update {
+                it.copy(availability = availability)
+            }
         }
     }
 

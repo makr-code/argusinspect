@@ -41,6 +41,18 @@ class AiModelCatalog @Inject constructor(
             check(canonicalDirectory.parentFile == canonicalFilesDirectory) {
                 "Das Modellverzeichnis muss direkt im privaten App-Speicher liegen."
             }
+            canonicalDirectory.listFiles()
+                .orEmpty()
+                .filter {
+                    it.isFile &&
+                        it.name.endsWith(".litertlm.sha256", ignoreCase = true) &&
+                        !Files.isSymbolicLink(it.toPath()) &&
+                        !File(
+                            canonicalDirectory,
+                            it.name.removeSuffix(".sha256")
+                        ).exists()
+                }
+                .forEach { runCatching { it.delete() } }
             return canonicalDirectory
         }
 

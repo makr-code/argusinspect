@@ -25,6 +25,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -105,6 +106,7 @@ internal fun InspectionNavigation(
     missingStatusLabel: String = "Offen",
     title: String = "Kontrolle",
     onSummary: (() -> Unit)? = null,
+    onVisibleSectionChanged: (String?) -> Unit = {},
     content: @Composable (SectionNavigationRequest?, SectionVisibility) -> Unit
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -113,6 +115,7 @@ internal fun InspectionNavigation(
     var request by remember(inspectionId) { mutableStateOf<SectionNavigationRequest?>(null) }
     val visibility = remember(inspectionId) { SectionVisibility() }
     val selectedSectionId = visibleSectionId(sections.map { it.id }, visibility.bounds, visibility.viewport)
+    LaunchedEffect(selectedSectionId) { onVisibleSectionChanged(selectedSectionId) }
 
     fun selectSection(id: String) {
         request = SectionNavigationRequest(id, ++sequence)

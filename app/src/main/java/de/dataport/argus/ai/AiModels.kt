@@ -69,6 +69,7 @@ data class AiBenchmarkResult(
     val jsonValid: Boolean = agenticProbe.structuredJson,
     val expectedToolValid: Boolean = agenticProbe.selectedTool == "recordBenchmarkNote",
     val performanceOutputValid: Boolean = false,
+    val performanceOutputPreview: String = "",
     val timestamp: String = "",
     val suiteVersion: String = ""
 )

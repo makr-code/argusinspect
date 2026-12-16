@@ -1,0 +1,17 @@
+schema: 1
+model:
+  source: huggingface
+  repository: litert-community/gemma-4-E2B-it-litert-lm
+  file: gemma-4-E2B-it.litertlm
+  revision: ee5aff3ceb300961612fa38b314dd4ff8dfabea0
+  url: https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/ee5aff3ceb300961612fa38b314dd4ff8dfabea0/gemma-4-E2B-it.litertlm
+  size: 2481831936
+  sha256: 3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415
+  license: Apache-2.0
+  card_url: https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm
+packages:
+  source: github-releases
+  endpoint: https://api.github.com/repos/makr-code/argusinspect/releases
+  asset_filter: "*.arguspkg.zip"
+  require_companion_sha256: true
+  validate_package: true

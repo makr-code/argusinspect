@@ -3,7 +3,6 @@ package de.dataport.argus.ai
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
-import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
@@ -47,12 +46,12 @@ class LiteRtBenchmarkService @Inject constructor(
     private val dispatcher = Dispatchers.IO.limitedParallelism(1)
 
     override suspend fun benchmark(model: AiModelDescriptor): AiBenchmarkResult = mutex.withLock {
-        val capability = capabilityService.availability(model.id)
-        check(capability is AiRuntimeAvailability.Available) {
-            if (capability is AiRuntimeAvailability.Unsupported) capability.detail
-            else "Der KI-Benchmark ist auf diesem Gerät nicht verfügbar."
-        }
         withContext(dispatcher) {
+            val capability = capabilityService.availability(model.id)
+            check(capability is AiRuntimeAvailability.Available) {
+                if (capability is AiRuntimeAvailability.Unsupported) capability.detail
+                else "Der KI-Benchmark ist auf diesem Gerät nicht verfügbar."
+            }
             withTimeout(BENCHMARK_TIMEOUT_MS) {
                 runBenchmark(capability)
             }
@@ -74,11 +73,17 @@ class LiteRtBenchmarkService @Inject constructor(
             engine = Engine(
                 EngineConfig(
                     modelPath = model.path,
-                    backend = Backend.CPU(),
+                    backend = Backend.CPU(threadCount = liteRtCpuThreadCount()),
                     cacheDir = cache.absolutePath
                 )
             )
-            engine.initialize()
+            runCatching { engine.initialize() }.getOrElse { failure ->
+                throw IllegalStateException(
+                    "LiteRT-LM konnte das Modell nicht initialisieren: " +
+                        (failure.message ?: failure.javaClass.simpleName),
+                    failure
+                )
+            }
             val initMs = (System.nanoTime() - startInit) / 1_000_000
 
             val performanceConversation = engine.createConversation(
@@ -156,12 +161,13 @@ class LiteRtBenchmarkService @Inject constructor(
                 jsonValid = probe.structuredJson,
                 expectedToolValid = probe.selectedTool == EXPECTED_TOOL,
                 performanceOutputValid = performance.toText().trim() == "1 2 3 4 5",
+                performanceOutputPreview = performance.toText().take(256),
                 timestamp = Instant.ofEpochMilli(System.currentTimeMillis()).toString(),
                 suiteVersion = LITERT_BENCHMARK_SUITE_VERSION
             )
         } finally {
-            engine?.close()
-            cache.deleteRecursively()
+            engine?.let { runCatching { it.close() } }
+            runCatching { cache.deleteRecursively() }
         }
     }
 
@@ -171,6 +177,7 @@ class LiteRtBenchmarkService @Inject constructor(
             val started = System.nanoTime()
             var firstTokenMs: Long? = null
             var completedMessage: Message? = null
+            val callbackLock = Any()
 
             continuation.invokeOnCancellation {
                 runCatching { conversation.cancelProcess() }
@@ -179,26 +186,34 @@ class LiteRtBenchmarkService @Inject constructor(
                 prompt,
                 object : MessageCallback {
                     override fun onMessage(message: Message) {
-                        if (firstTokenMs == null && message.toText().isNotEmpty()) {
-                            firstTokenMs = (System.nanoTime() - started) / 1_000_000
+                        val emitted = message.argusText()
+                        if (emitted.isNotEmpty()) {
+                            synchronized(callbackLock) {
+                                if (firstTokenMs == null) {
+                                    firstTokenMs = (System.nanoTime() - started) / 1_000_000
+                                }
+                                parts.append(emitted)
+                                completedMessage = message
+                            }
+                        } else if (message.toolCalls.isNotEmpty()) {
+                            synchronized(callbackLock) {
+                                completedMessage = message
+                            }
                         }
-                        parts.append(message.toText())
-                        completedMessage = message
                     }
 
                     override fun onDone() {
                         if (!continuation.isActive) return
-                        val message = completedMessage
                         val elapsedMs = (System.nanoTime() - started) / 1_000_000
-                        if (message == null) {
-                            continuation.resume(
-                                Exchange(Message.model(""), parts.toString(), firstTokenMs, elapsedMs)
-                            )
-                        } else {
-                            continuation.resume(
-                                Exchange(message, parts.toString(), firstTokenMs, elapsedMs)
+                        val exchange = synchronized(callbackLock) {
+                            Exchange(
+                                completedMessage ?: Message.model(""),
+                                parts.toString(),
+                                firstTokenMs,
+                                elapsedMs
                             )
                         }
+                        continuation.resume(exchange)
                     }
 
                     override fun onError(throwable: Throwable) {
@@ -208,14 +223,11 @@ class LiteRtBenchmarkService @Inject constructor(
             )
         }
 
-    private fun Message.toText(): String =
-        contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
-
     private fun Exchange.toText(): String =
-        if (text.isNotBlank()) text else message.toText()
+        text.ifBlank { message.argusText() }
 
     private fun approximateTokenCount(value: String): Int =
-        value.length.coerceAtLeast(1) / 4
+        (value.length.coerceAtLeast(1) + 3) / 4
 
     private fun tokensPerSecond(tokenCount: Int, elapsedMs: Long?): Double {
         if (elapsedMs == null || elapsedMs <= 0L || tokenCount <= 0) return 0.0
@@ -232,7 +244,7 @@ class LiteRtBenchmarkService @Inject constructor(
     private companion object {
         const val PERFORMANCE_TOKEN_LIMIT = 64
         const val AGENTIC_TOKEN_LIMIT = 96
-        const val BENCHMARK_TIMEOUT_MS = 60_000L
+        const val BENCHMARK_TIMEOUT_MS = 5 * 60_000L
         internal const val EXPECTED_TOOL = "recordBenchmarkNote"
     }
 }

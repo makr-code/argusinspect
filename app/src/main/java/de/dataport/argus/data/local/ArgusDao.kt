@@ -43,6 +43,9 @@ interface ArgusDao {
     @Query("SELECT * FROM ChecklistPackageEntity WHERE packageId = :id AND packageVersion = :version")
     suspend fun getPackage(id: String, version: String): ChecklistPackageEntity?
 
+    @Query("SELECT * FROM ChecklistPackageEntity WHERE archiveSha256 = :sha256 LIMIT 1")
+    suspend fun getPackageByArchiveSha256(sha256: String): ChecklistPackageEntity?
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertPackage(value: ChecklistPackageEntity)
 

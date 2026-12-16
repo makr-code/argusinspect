@@ -16,6 +16,7 @@ import de.dataport.argus.security.AppLockManager
 import de.dataport.argus.sync.CanonicalInspectionSyncArchiveStager
 import de.dataport.argus.sync.InspectionSyncArchiveStager
 import javax.inject.Singleton
+import okhttp3.OkHttpClient
 
 @Module
 @TestInstallIn(
@@ -51,4 +52,8 @@ object TestAppModule {
     @Provides
     @Singleton
     fun appLockManager(): AppLockManager = AppLockManager.unlockedForTests()
+
+    @Provides
+    @Singleton
+    fun okHttpClient(): OkHttpClient = OkHttpClient.Builder().build()
 }

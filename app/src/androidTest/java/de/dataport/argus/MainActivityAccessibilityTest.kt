@@ -3,6 +3,7 @@ package de.dataport.argus
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -62,14 +63,17 @@ class MainActivityAccessibilityTest {
         compose.onNodeWithTag("dashboard-start-inspection")
             .assertIsDisplayed()
             .assertHasClickAction()
+        compose.onNodeWithTag("ai-assistant-dock").assertIsDisplayed()
+        compose.onNodeWithTag("ai-assistant-input").assertIsNotEnabled()
     }
 
     @Test
     fun diagnosticsAreAccessibleFromAdministrationNavigation() {
         compose.waitUntilNodeExists("dashboard")
         compose.onNodeWithTag("main-navigation-open").performClick()
-        compose.onNodeWithTag("navigation:diagnostics").performClick()
+        compose.onNodeWithTag("navigation:diagnostics").performScrollTo().performClick()
         compose.waitUntilNodeExists("diagnostics-screen")
+        compose.onNodeWithTag("ai-assistant-dock").assertIsDisplayed()
         compose.onNodeWithTag("diagnostics-export")
             .assertIsDisplayed()
             .assertHasClickAction()
@@ -87,6 +91,15 @@ class MainActivityAccessibilityTest {
     }
 
     @Test
+    fun benchmarkScreenDoesNotCrashInsideAppShell() {
+        compose.waitUntilNodeExists("dashboard")
+        compose.onNodeWithTag("main-navigation-open").performClick()
+        compose.onNodeWithTag("navigation:ai-benchmark").performScrollTo().performClick()
+        compose.waitUntilNodeExists("ai-benchmark-screen")
+        compose.onNodeWithText("CPU-Benchmark starten").assertIsDisplayed()
+    }
+
+    @Test
     fun localDemoCanBeStartedAnsweredAndCompleted() {
         compose.waitUntilNodeExists("dashboard")
         compose.onNodeWithTag("dashboard-start-inspection").performClick()
@@ -99,12 +112,14 @@ class MainActivityAccessibilityTest {
         compose.onNodeWithText("OK").performClick()
         compose.onNodeWithTag(
             "package-select:argus_demo_biogas:1.4"
-        ).performClick()
+        ).performScrollTo().performClick()
         compose.waitUntilNodeExists("start-inspection-confirm")
         compose.onNodeWithText("Aktenzeichen").performTextInput("A11Y-001")
         compose.onNodeWithTag("start-inspection-confirm").performClick()
 
         compose.waitUntilNodeExists("section-toggle:organisation")
+        compose.onNodeWithTag("ai-assistant-dock").assertIsDisplayed()
+        compose.onNodeWithTag("ai-assistant-input").assertIsEnabled()
         compose.onNodeWithTag("section-toggle:organisation").performClick()
         compose.waitUntilNodeExists("question:contact")
         selectAnswer("contact", "Erfüllt")

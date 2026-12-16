@@ -159,6 +159,9 @@ internal fun AiBenchmarkScreen(viewModel: AiBenchmarkViewModel = hiltViewModel()
                     Text(
                         "Erwartetes Tool: ${if (result.expectedToolValid) "gültig" else "ungültig"}"
                     )
+                    if (result.performanceOutputPreview.isNotBlank()) {
+                        Text("Leistungsausgabe: ${result.performanceOutputPreview}")
+                    }
                     Text("Agentischer Test: ${result.agenticProbe.elapsedMs} ms")
                     Text("Suite: ${result.suiteVersion} · Modell-SHA: ${result.modelSha256}")
                     if (result.agenticProbe.outputPreview.isNotBlank()) {

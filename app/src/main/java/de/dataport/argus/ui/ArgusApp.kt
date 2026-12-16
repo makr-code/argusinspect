@@ -147,6 +147,8 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 fun ArgusApp(
     windowSizeClass: WindowSizeClass,
     vm: ArgusViewModel = hiltViewModel(),
+    installerVm: FirstRunInstallerViewModel = hiltViewModel(),
+    aiAssistantVm: AiAssistantViewModel = hiltViewModel(),
     reauthenticate: ((() -> Unit) -> Unit) = { it() }
 ) {
     val nav = rememberNavController()
@@ -166,6 +168,7 @@ fun ArgusApp(
     val summaryDraft by vm.summaryDraft.collectAsState()
     val summaryBusy by vm.summaryBusy.collectAsState()
     val dashboard by vm.dashboard.collectAsState()
+    val installerState by installerVm.state.collectAsState()
     val diagnosticEvents by vm.diagnosticEvents.collectAsState()
     val diagnosticsBusy by vm.diagnosticsBusy.collectAsState()
     val developmentAppLockEnabled by vm.developmentAppLockEnabled.collectAsState()
@@ -175,6 +178,7 @@ fun ArgusApp(
     var selectedAttachment by remember { mutableStateOf<MediaAccessItem?>(null) }
     var archivePackageId by rememberSaveable { mutableStateOf<String?>(null) }
     var archivePackageVersion by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeAssistantSectionId by rememberSaveable { mutableStateOf<String?>(null) }
     var findingDialog by remember { mutableStateOf<FindingDialogRequest?>(null) }
     var deletingFinding by remember { mutableStateOf<DynamicFindingEntity?>(null) }
     var mediaRetargetRequest by remember { mutableStateOf<MediaAttachmentEntity?>(null) }
@@ -229,6 +233,12 @@ fun ArgusApp(
             inspectionBeforeStart = null
             waitingForStartedInspection = false
         }
+    }
+    LaunchedEffect(dashboard !is DashboardUiState.Loading) {
+        if (dashboard !is DashboardUiState.Loading) installerVm.checkFirstRun()
+    }
+    LaunchedEffect(installerState.plan?.model?.installed) {
+        if (installerState.plan?.model?.installed == true) aiAssistantVm.refreshModels()
     }
     val inspectionDataReady = visibleInspection?.let { active ->
         responses.all { it.inspectionId == active.inspectionId } &&
@@ -485,6 +495,32 @@ fun ArgusApp(
         }
     }
     val presentationPlan = remember(selectedPackage) { selectedPackage?.presentationPlan() }
+    val assistantInspectionContext = remember(
+        visibleInspection,
+        selectedPackage,
+        responses,
+        progress,
+        findings,
+        activeAssistantSectionId
+    ) {
+        visibleInspection?.let { current ->
+            AiInspectionContext(
+                inspectionId = current.inspectionId,
+                status = current.status,
+                responseCount = responses.size,
+                answeredQuestionCount = responses
+                    .filter { it.fieldId == "answer" && it.valueJson.trim().isNotEmpty() }
+                    .map { it.questionId }
+                    .toSet()
+                    .size,
+                sectionCount = selectedPackage?.sections?.size ?: 0,
+                questionCount = selectedPackage?.sections?.sumOf { it.questions.size } ?: 0,
+                completedSectionCount = progress.count { it.status == "completed" },
+                activeSectionId = activeAssistantSectionId,
+                findingIds = findings.mapTo(mutableSetOf()) { it.findingId }
+            )
+        }
+    }
 
     fun capture(extension: String, target: MediaTarget) {
         if (captureFilePath != null || captureReservationPending) {
@@ -815,6 +851,17 @@ fun ArgusApp(
                 }
             )
         }
+        if (installerState.showPrompt) {
+            FirstRunInstallerDialog(
+                state = installerState,
+                onLicenseAccepted = installerVm::setLicenseAccepted,
+                onInstall = installerVm::install,
+                onCancel = installerVm::cancelInstall,
+                onDismiss = installerVm::dismiss
+            )
+        }
+        Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
         AppNavigation(nav, windowSizeClass.widthSizeClass) {
         NavHost(navController = nav, startDestination = "home") {
             composable("home") {
@@ -925,9 +972,21 @@ fun ArgusApp(
                     )
                 }
             }
+            composable("installer") {
+                LaunchedEffect(Unit) { installerVm.checkManually() }
+                Page("Installationen", showTitle = false, scroll = false) {
+                    InstallerScreen(
+                        state = installerState,
+                        onLicenseAccepted = installerVm::setLicenseAccepted,
+                        onInstall = installerVm::install,
+                        onCancel = installerVm::cancelInstall,
+                        onCheck = installerVm::checkManually
+                    )
+                }
+            }
             if (BuildConfig.DEBUG) {
                 composable("ai-assistant") {
-                    Page("Lokaler KI-Assistent", showTitle = false) {
+                    Page("Lokaler KI-Assistent", showTitle = false, scroll = false) {
                         val activeInspection = visibleInspection
                         val context = activeInspection?.let { current ->
                             val questionIds = responses.map { it.questionId }.toSet()
@@ -958,7 +1017,7 @@ fun ArgusApp(
                     }
                 }
                 composable("ai-benchmark") {
-                    Page("LiteRT-LM-Benchmark", showTitle = false) {
+                    Page("LiteRT-LM-Benchmark", showTitle = false, scroll = false) {
                         AiBenchmarkScreen()
                     }
                 }
@@ -1001,7 +1060,8 @@ fun ArgusApp(
                     onSummary = {
                         if (recordingVoice) stopVoice()
                         nav.navigate("summary")
-                    }
+                    },
+                    onVisibleSectionChanged = { activeAssistantSectionId = it }
                 ) { sectionRequest, visibility ->
                 val sectionScrollState = rememberScrollState()
                 Page("Kontrolle", showTitle = false, scrollState = sectionScrollState) {
@@ -1459,6 +1519,23 @@ fun ArgusApp(
             }
         }
         }
+        }
+            AiAssistantDock(
+                packageData = selectedPackage,
+                inspectionContext = assistantInspectionContext,
+                readOnly = readOnly,
+                onApplyProposal = { proposal ->
+                    when (proposal) {
+                        is de.dataport.argus.ai.FindingProposal ->
+                            vm.applyAiFindingProposal(proposal)
+                        is de.dataport.argus.ai.FollowUpProposal ->
+                            vm.applyAiFollowUpProposal(proposal)
+                    }
+                },
+                onOpenInstaller = { nav.navigate("installer") },
+                viewModel = aiAssistantVm
+            )
+        }
     }
 }
 
@@ -1481,10 +1558,14 @@ private fun Page(
     title: String,
     showTitle: Boolean = true,
     scrollState: ScrollState = rememberScrollState(),
+    scroll: Boolean = true,
     content: @Composable () -> Unit
 ) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(scrollState).padding(16.dp),
+        Modifier
+            .fillMaxSize()
+            .then(if (scroll) Modifier.verticalScroll(scrollState) else Modifier)
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (showTitle) Text(title, style = MaterialTheme.typography.headlineMedium)

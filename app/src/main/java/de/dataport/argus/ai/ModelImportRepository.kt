@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
@@ -25,6 +27,77 @@ class ModelImportRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val catalog: AiModelCatalog
 ) {
+    suspend fun installFromFile(
+        source: File,
+        expectedSha256: String,
+        name: String,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ): ImportedModel = withContext(Dispatchers.IO) {
+        require(source.isFile && !Files.isSymbolicLink(source.toPath())) {
+            "Die heruntergeladene Modelldatei ist ungültig."
+        }
+        val normalizedExpectedSha256 = normalizeSha256(expectedSha256)
+        val requestedName = sanitizeFileName(name)
+        require(requestedName.endsWith(".litertlm", ignoreCase = true)) {
+            "Nur Dateien mit der Endung .litertlm sind zulässig."
+        }
+        val expectedSize = source.length()
+        require(expectedSize in 1..MAX_AI_MODEL_BYTES) {
+            "Das Modell ist leer oder größer als 8 GiB."
+        }
+        catalog.listModels().firstOrNull { it.trustedSha256 == normalizedExpectedSha256 }?.let {
+            return@withContext ImportedModel(it, normalizedExpectedSha256)
+        }
+
+        val directory = catalog.directory()
+        val targetName = uniqueTargetName(directory, requestedName)
+        val target = File(directory, targetName)
+        val sidecarTarget = AiModelCatalog.sidecarFile(target)
+        val sidecarTemporary = Files.createTempFile(
+            directory.toPath(),
+            ".$targetName.",
+            ".sha256.importing"
+        ).toFile()
+        val digest = MessageDigest.getInstance("SHA-256")
+        var copied = 0L
+        var modelMoved = false
+        try {
+            source.inputStream().buffered().use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    copied += read
+                    check(copied <= expectedSize) { "Die Modelldatei wurde während der Installation verändert." }
+                    digest.update(buffer, 0, read)
+                    onProgress(copied, expectedSize)
+                }
+            }
+            check(copied == expectedSize && copied > 0) {
+                "Die Modelldatei konnte nicht vollständig gelesen werden."
+            }
+            val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            check(actualSha256 == normalizedExpectedSha256) {
+                "Die SHA-256-Prüfsumme des Modells stimmt nicht überein."
+            }
+            writeTrustedSidecar(sidecarTemporary, actualSha256)
+            moveAtomically(sidecarTemporary, sidecarTarget)
+            moveAtomically(source, target)
+            modelMoved = true
+            val descriptor = checkNotNull(catalog.findModel(target.name)) {
+                "Das installierte Modell konnte nicht indiziert werden."
+            }
+            ImportedModel(descriptor.copy(source = "installer"), actualSha256)
+        } catch (failure: Throwable) {
+            Files.deleteIfExists(sidecarTemporary.toPath())
+            Files.deleteIfExists(sidecarTarget.toPath())
+            if (modelMoved) Files.deleteIfExists(target.toPath())
+            if (!target.exists()) Files.deleteIfExists(sidecarTarget.toPath())
+            throw failure
+        }
+    }
+
     suspend fun importModel(
         uri: Uri,
         expectedSha256: String,
