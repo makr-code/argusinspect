@@ -17,6 +17,20 @@ Das Projekt öffnen, Gradle synchronisieren und die Konfiguration `app` starten.
 Für den ersten Build werden Zugriff auf Google Maven, Maven Central und die Gradle-Distribution benötigt.
 Mindestens Android 8.0 (API 26) ist erforderlich.
 
+## CI und Releases
+
+Die GitHub-Action `Android CI` prüft Pushes und Pull Requests mit Unit-, Lint- und
+Pixel-9-Instrumentationstests. Täglich um 02:17 UTC veröffentlicht sie nach erfolgreicher Prüfung ein
+datiertes **Debug-Prerelease** mit APK, parser-validierten Content-Paketen und SHA-256-Dateien. Ein
+manuell aktivierter `publish_nightly`-Lauf ist ebenfalls möglich.
+
+Tags nach dem Muster `v*` starten das signierte Produktionsrelease. Dafür müssen die
+Repository-Secrets `ARGUS_KEYSTORE_BASE64`, `ARGUS_KEYSTORE_PASSWORD`, `ARGUS_KEY_ALIAS` und
+`ARGUS_KEY_PASSWORD` gesetzt sein. Die Pipeline setzt VersionName aus dem Tag ohne `v` und einen
+monoton steigenden VersionCode aus `10000 + GitHub-Run-Nummer`, verifiziert die APK-Signatur mit
+`apksigner` und veröffentlicht
+APK, Content-Pakete und Prüfsummen gemeinsam im GitHub-Release.
+
 ## Komponenteninstallation
 
 Beim ersten Dashboard-Start prüft ARGUS ohne vollständigen Download, ob das unter

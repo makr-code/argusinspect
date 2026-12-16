@@ -10,13 +10,40 @@ android {
     namespace = "de.dataport.argus"
     compileSdk = 37
 
+    signingConfigs {
+        create("release") {
+            val storePath = System.getenv("ARGUS_KEYSTORE_PATH")
+            val storePassword = System.getenv("ARGUS_KEYSTORE_PASSWORD")
+            val keyAlias = System.getenv("ARGUS_KEY_ALIAS")
+            val keyPassword = System.getenv("ARGUS_KEY_PASSWORD")
+            if (!storePath.isNullOrBlank() &&
+                !storePassword.isNullOrBlank() &&
+                !keyAlias.isNullOrBlank() &&
+                !keyPassword.isNullOrBlank()
+            ) {
+                storeFile = file(storePath)
+                this.storePassword = storePassword
+                this.keyAlias = keyAlias
+                this.keyPassword = keyPassword
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "de.dataport.argus"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = System.getenv("ARGUS_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("ARGUS_VERSION_NAME")?.takeIf(String::isNotBlank) ?: "1.0"
         testInstrumentationRunner = "de.dataport.argus.HiltTestRunner"
+    }
+    buildTypes {
+        getByName("release") {
+            val releaseSigning = signingConfigs.getByName("release")
+            if (releaseSigning.storeFile != null) {
+                signingConfig = releaseSigning
+            }
+        }
     }
     buildFeatures {
         compose = true
