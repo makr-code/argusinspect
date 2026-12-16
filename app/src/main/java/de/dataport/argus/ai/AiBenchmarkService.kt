@@ -1,0 +1,264 @@
+package de.dataport.argus.ai
+
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
+import com.google.ai.edge.litertlm.Tool
+import com.google.ai.edge.litertlm.ToolParam
+import com.google.ai.edge.litertlm.ToolSet
+import com.google.ai.edge.litertlm.tool
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+interface AiBenchmarkRunner {
+    suspend fun benchmark(model: AiModelDescriptor): AiBenchmarkResult
+}
+
+@Singleton
+class LiteRtBenchmarkService @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val capabilityService: AiCapabilityService
+) : AiBenchmarkRunner {
+    private val mutex = Mutex()
+    private val dispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    override suspend fun benchmark(model: AiModelDescriptor): AiBenchmarkResult = mutex.withLock {
+        val capability = capabilityService.availability(model.id)
+        check(capability is AiRuntimeAvailability.Available) {
+            if (capability is AiRuntimeAvailability.Unsupported) capability.detail
+            else "Der KI-Benchmark ist auf diesem Gerät nicht verfügbar."
+        }
+        withContext(dispatcher) {
+            withTimeout(BENCHMARK_TIMEOUT_MS) {
+                runBenchmark(capability.model)
+            }
+        }
+    }
+
+    private suspend fun runBenchmark(model: AiModelDescriptor): AiBenchmarkResult {
+        val cache = File(context.cacheDir, "litertlm-benchmark").apply { mkdirs() }
+        var engine: Engine? = null
+        return try {
+            val startInit = System.nanoTime()
+            engine = Engine(
+                EngineConfig(
+                    modelPath = model.path,
+                    backend = Backend.CPU(),
+                    cacheDir = cache.absolutePath
+                )
+            )
+            engine.initialize()
+            val initMs = (System.nanoTime() - startInit) / 1_000_000
+
+            val performanceConversation = engine.createConversation(
+                ConversationConfig(maxOutputToken = PERFORMANCE_TOKEN_LIMIT)
+            )
+            val performance = try {
+                sendSafely(
+                    performanceConversation,
+                    "Count from one to five. Reply with digits and spaces only."
+                )
+            } finally {
+                performanceConversation.close()
+            }
+
+            val agentStart = System.nanoTime()
+            val agenticConversation = engine.createConversation(
+                ConversationConfig(
+                    tools = listOf(tool(BenchmarkToolSet())),
+                    automaticToolCalling = false,
+                    maxOutputToken = AGENTIC_TOKEN_LIMIT,
+                    enableResponseFormat = true
+                )
+            )
+            val agenticResponse = try {
+                sendSafely(
+                    agenticConversation,
+                    "For a harmless benchmark, select the tool that records a note. " +
+                        "Do not claim that anything was executed. If no tool can be selected, " +
+                        "return a JSON object with one string field named tool."
+                )
+            } finally {
+                agenticConversation.close()
+            }
+            val agentElapsedMs = (System.nanoTime() - agentStart) / 1_000_000
+            val responseText = agenticResponse.toText()
+            val probe = evaluateAgenticProbe(
+                responseText,
+                agenticResponse.message.toolCalls.map { it.name }
+            )
+
+            AiBenchmarkResult(
+                modelId = model.id,
+                modelFileName = model.fileName,
+                backend = "CPU",
+                initMs = initMs,
+                timeToFirstTokenMs = performance.firstTokenMs,
+                prefillTokenCount = approximateTokenCount(
+                    "Count from one to five. Reply with digits and spaces only."
+                ),
+                decodeTokenCount = approximateTokenCount(performance.toText()),
+                prefillTokensPerSecond = tokensPerSecond(
+                    approximateTokenCount("Count from one to five. Reply with digits and spaces only."),
+                    performance.firstTokenMs
+                ),
+                decodeTokensPerSecond = tokensPerSecond(
+                    approximateTokenCount(performance.toText()),
+                    (performance.elapsedMs - (performance.firstTokenMs ?: performance.elapsedMs))
+                ),
+                agenticProbe = AgenticProbeResult(
+                    structuredJson = probe.structuredJson,
+                    selectedTool = probe.selectedTool,
+                    elapsedMs = agentElapsedMs,
+                    outputPreview = responseText.take(256)
+                ),
+                completedAtEpochMs = System.currentTimeMillis()
+            )
+        } finally {
+            engine?.close()
+            cache.deleteRecursively()
+        }
+    }
+
+    private suspend fun sendSafely(conversation: Conversation, prompt: String): Exchange =
+        suspendCancellableCoroutine<Exchange> { continuation ->
+            val parts = StringBuilder()
+            val started = System.nanoTime()
+            var firstTokenMs: Long? = null
+            var completedMessage: Message? = null
+
+            continuation.invokeOnCancellation {
+                runCatching { conversation.cancelProcess() }
+            }
+            conversation.sendMessageAsync(
+                prompt,
+                object : MessageCallback {
+                    override fun onMessage(message: Message) {
+                        if (firstTokenMs == null && message.toText().isNotEmpty()) {
+                            firstTokenMs = (System.nanoTime() - started) / 1_000_000
+                        }
+                        parts.append(message.toText())
+                        completedMessage = message
+                    }
+
+                    override fun onDone() {
+                        if (!continuation.isActive) return
+                        val message = completedMessage
+                        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+                        if (message == null) {
+                            continuation.resume(
+                                Exchange(Message.model(""), parts.toString(), firstTokenMs, elapsedMs)
+                            )
+                        } else {
+                            continuation.resume(
+                                Exchange(message, parts.toString(), firstTokenMs, elapsedMs)
+                            )
+                        }
+                    }
+
+                    override fun onError(throwable: Throwable) {
+                        if (continuation.isActive) continuation.resumeWithException(throwable)
+                    }
+                }
+            )
+        }
+
+    private fun Message.toText(): String =
+        contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
+
+    private fun Exchange.toText(): String =
+        if (text.isNotBlank()) text else message.toText()
+
+    private fun approximateTokenCount(value: String): Int =
+        value.length.coerceAtLeast(1) / 4
+
+    private fun tokensPerSecond(tokenCount: Int, elapsedMs: Long?): Double {
+        if (elapsedMs == null || elapsedMs <= 0L || tokenCount <= 0) return 0.0
+        return tokenCount * 1000.0 / elapsedMs
+    }
+
+    private data class Exchange(
+        val message: Message,
+        val text: String,
+        val firstTokenMs: Long?,
+        val elapsedMs: Long
+    )
+
+    private companion object {
+        const val PERFORMANCE_TOKEN_LIMIT = 64
+        const val AGENTIC_TOKEN_LIMIT = 96
+        const val BENCHMARK_TIMEOUT_MS = 60_000L
+    }
+}
+
+class BenchmarkToolSet : ToolSet {
+    @Tool(description = "Records a harmless benchmark note without accessing app data.")
+    fun recordBenchmarkNote(
+        @ToolParam(description = "A short synthetic note supplied by the benchmark.") note: String
+    ): String = note
+
+    @Tool(description = "Inspects a synthetic benchmark timer without accessing app data.")
+    fun inspectSyntheticTimer(
+        @ToolParam(description = "The synthetic timer name.") timer: String
+    ): String = timer
+}
+
+internal data class AgenticProbeEvaluation(
+    val structuredJson: Boolean,
+    val selectedTool: String?
+)
+
+internal fun evaluateAgenticProbe(
+    responseText: String,
+    directToolNames: List<String> = emptyList()
+): AgenticProbeEvaluation {
+    val json = runCatching {
+        Json.parseToJsonElement(responseText.trim()) as? JsonObject
+    }.getOrNull()
+    val jsonTool = json?.let(::validatedProbeTool)
+    val directTool = directToolNames.firstOrNull { it in BENCHMARK_TOOL_NAMES }
+    return AgenticProbeEvaluation(
+        structuredJson = jsonTool != null,
+        selectedTool = directTool ?: jsonTool
+    )
+}
+
+private fun validatedProbeTool(json: JsonObject): String? {
+    val toolPrimitive = json["tool"] as? JsonPrimitive ?: return null
+    if (!toolPrimitive.isString) return null
+    val tool = toolPrimitive.content
+    if (tool !in BENCHMARK_TOOL_NAMES) return null
+    val exactKeys = when (tool) {
+        "recordBenchmarkNote" -> setOf("tool", "note")
+        "inspectSyntheticTimer" -> setOf("tool", "timer")
+        else -> return null
+    }
+    if (json.keys == exactKeys) {
+        val argument = json[exactKeys.first { it != "tool" }] as? JsonPrimitive ?: return null
+        if (argument.isString && argument.content.isNotBlank()) return tool
+        return null
+    }
+    return if (json.keys == setOf("tool")) tool else null
+}
+
+private val BENCHMARK_TOOL_NAMES =
+    setOf("recordBenchmarkNote", "inspectSyntheticTimer")

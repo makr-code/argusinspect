@@ -85,6 +85,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import de.dataport.argus.BuildConfig
 import de.dataport.argus.R
 import de.dataport.argus.data.local.DynamicFindingEntity
 import de.dataport.argus.data.local.FollowUpItemEntity
@@ -921,6 +922,13 @@ fun ArgusApp(
                             }
                         }
                     )
+                }
+            }
+            if (BuildConfig.DEBUG) {
+                composable("ai-benchmark") {
+                    Page("LiteRT-LM-Benchmark", showTitle = false) {
+                        AiBenchmarkScreen()
+                    }
                 }
             }
             composable("backup") {

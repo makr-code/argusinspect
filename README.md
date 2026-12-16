@@ -17,6 +17,23 @@ Das Projekt öffnen, Gradle synchronisieren und die Konfiguration `app` starten.
 Für den ersten Build werden Zugriff auf Google Maven, Maven Central und die Gradle-Distribution benötigt.
 Mindestens Android 8.0 (API 26) ist erforderlich.
 
+## LiteRT-LM-Diagnose (Phase 0)
+
+Debug-Builds enthalten unter „Verwaltung → LiteRT-LM-Benchmark“ eine ausschließlich lokale
+CPU-Diagnose. Die App bündelt kein Modell, lädt keine Modelle herunter und sendet weder Prompts noch
+ARGUS-Daten an einen Dienst. Ein Betreiber kann über die Android-Dateiauswahl oder durch ADB ein
+`.litertlm`-Modell in `filesDir/models` bereitstellen. Importierte Modelle bleiben im privaten
+App-Speicher, werden auf 8 GiB begrenzt und vor dem atomaren Umbenennen gegen eine vom Betreiber
+angegebene SHA-256-Prüfsumme verifiziert. Der Benchmark verwendet nur feste harmlose Testprompts.
+Er misst Initialisierung und näherungsweise Tokenraten sowie einen synthetischen, nicht
+ausführenden Tool-/JSON-Auswahltest. Dieser Eintrag existiert nur in Debug-Navigation und ist keine
+Produktivfunktion. Release-Builds bündeln weder die LiteRT-LM-Laufzeit noch native LiteRT-LM-Dateien
+und behalten die bisher unterstützten ABIs.
+
+Der Debug-Benchmark unterstützt ausschließlich `arm64-v8a` und `x86_64`. LiteRT-LM 0.18.0 wird
+unter Apache-2.0 vertrieben; Hinweise zu Laufzeit- und Modelllizenzen stehen in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
 ## Aufbau
 
 - `data/parser`: ZIP-Import nach einem YAML-definierten Paketvertrag. Paketmetadaten und optionale

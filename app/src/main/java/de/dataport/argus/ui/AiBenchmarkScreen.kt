@@ -1,0 +1,163 @@
+package de.dataport.argus.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import de.dataport.argus.ai.AiRuntimeAvailability
+import de.dataport.argus.ai.ModelImportRepository
+
+@Composable
+internal fun AiBenchmarkScreen(viewModel: AiBenchmarkViewModel = hiltViewModel()) {
+    val state by viewModel.state.collectAsState()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::importModel)
+    }
+
+    Column(
+        modifier = Modifier.testTag("ai-benchmark-screen").padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            "LiteRT-LM CPU-Benchmark",
+            style = MaterialTheme.typography.headlineSmall
+        )
+        Text(
+            "Debug-Diagnose ohne Netzwerkzugriff, gebündeltes Modell oder Zugriff auf gespeicherte " +
+                "Kontrolldaten. Import und Benchmark bleiben im privaten App-Speicher."
+        )
+
+        if (state.models.isEmpty()) {
+            Card(Modifier.fillMaxWidth()) {
+                Text(
+                    "Kein lokales .litertlm-Modell installiert.",
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        } else {
+            state.models.forEach { model ->
+                OutlinedButton(
+                    onClick = { viewModel.selectModel(model.id) },
+                    enabled = !state.running && !state.importing,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val marker = if (state.selectedModelId == model.id) "✓ " else ""
+                    Text("$marker${model.displayName} · ${formatBytes(model.byteSize)}")
+                }
+            }
+        }
+
+        when (val availability = state.availability) {
+            is AiRuntimeAvailability.Available -> {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("Bereit: ${availability.runtime} · ${availability.abi}")
+                        Text("Geräteklasse: ${availability.deviceTier}")
+                        Text("Freier Arbeitsspeicher: ${formatBytes(availability.freeMemoryBytes)}")
+                        availability.warnings.forEach { Text("Hinweis: $it") }
+                    }
+                }
+            }
+            is AiRuntimeAvailability.Unsupported ->
+                Text("${availability.reason}: ${availability.detail}")
+            null -> CircularProgressIndicator()
+        }
+
+        if (state.importing) {
+            LinearProgressIndicator(
+                progress = {
+                    if (state.expectedBytes <= 0) 0f
+                    else (state.importedBytes.toFloat() / state.expectedBytes).coerceIn(0f, 1f)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text("Import: ${formatBytes(state.importedBytes)} von ${formatBytes(state.expectedBytes)}")
+        }
+        OutlinedTextField(
+            value = state.expectedSha256,
+            onValueChange = viewModel::updateExpectedSha256,
+            label = { Text("Erwarteter SHA-256") },
+            singleLine = true,
+            enabled = !state.running && !state.importing,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    picker.launch(arrayOf("application/octet-stream"))
+                },
+                enabled = !state.running && !state.importing &&
+                    ModelImportRepository.isValidSha256(state.expectedSha256)
+            ) { Text(".litertlm importieren") }
+            OutlinedButton(
+                onClick = viewModel::deleteSelectedModel,
+                enabled = state.selectedModelId != null && !state.running && !state.importing
+            ) { Text("Modell entfernen") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = viewModel::runBenchmark,
+                enabled = state.availability is AiRuntimeAvailability.Available &&
+                    !state.running && !state.importing
+            ) { Text("CPU-Benchmark starten") }
+            if (state.running) {
+                OutlinedButton(onClick = viewModel::cancelBenchmark) { Text("Abbrechen") }
+            }
+        }
+        if (state.running) Text("Benchmark läuft lokal …")
+        state.error?.let { Text("Fehler: $it", color = MaterialTheme.colorScheme.error) }
+        state.result?.let { result ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("Ergebnis", style = MaterialTheme.typography.titleMedium)
+                    Text("Initialisierung: ${result.initMs} ms")
+                    Text("Zeit bis erstes Token: ${result.timeToFirstTokenMs?.let { "$it ms" } ?: "—"}")
+                    Text(
+                        "Approx. Prefill: ${"%.1f".format(result.prefillTokensPerSecond)} Token/s " +
+                            "(${result.prefillTokenCount} Token)"
+                    )
+                    Text(
+                        "Approx. Decode: ${"%.1f".format(result.decodeTokensPerSecond)} Token/s " +
+                            "(${result.decodeTokenCount} Token)"
+                    )
+                    Text("Strukturiertes JSON: ${if (result.agenticProbe.structuredJson) "ja" else "nein"}")
+                    Text("Tool-Auswahl: ${result.agenticProbe.selectedTool ?: "keine"}")
+                    Text("Agentischer Test: ${result.agenticProbe.elapsedMs} ms")
+                    if (result.agenticProbe.outputPreview.isNotBlank()) {
+                        Text("Ausgabe (gekürzt): ${result.agenticProbe.outputPreview}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes <= 0) return "—"
+    val mib = bytes / (1024.0 * 1024.0)
+    return if (mib >= 1024) "%.2f GiB".format(mib / 1024) else "%.1f MiB".format(mib)
+}

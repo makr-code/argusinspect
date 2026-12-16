@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
+import de.dataport.argus.BuildConfig
 import kotlinx.coroutines.launch
 
 internal enum class NavigationGroup(val title: String) {
@@ -63,7 +64,18 @@ internal val appDestinations = listOf(
     AppDestination("backup", "Datensicherung", "Datensicherung", NavigationGroup.ADMINISTRATION),
     AppDestination("inspections/unsynced", "Synchronisationsstatus", "Synchronisationsstatus", NavigationGroup.ADMINISTRATION),
     AppDestination("diagnostics", "Diagnose", "Diagnose", NavigationGroup.ADMINISTRATION)
-)
+) + if (BuildConfig.DEBUG) {
+    listOf(
+        AppDestination(
+            "ai-benchmark",
+            "LiteRT-LM-Benchmark",
+            "LiteRT-LM-Benchmark",
+            NavigationGroup.ADMINISTRATION
+        )
+    )
+} else {
+    emptyList()
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
