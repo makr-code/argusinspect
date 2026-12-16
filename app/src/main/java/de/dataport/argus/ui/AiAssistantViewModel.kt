@@ -16,6 +16,8 @@ import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.SkillDefinition
 import de.dataport.argus.ai.SkillPolicy
 import de.dataport.argus.ai.GlobalSkillRepository
+import de.dataport.argus.ai.AiAssistantModelPreference
+import de.dataport.argus.ai.selectAssistantModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -51,7 +53,8 @@ class AiAssistantViewModel @Inject constructor(
     private val modelCatalog: AiModelCatalog,
     private val capabilityService: AiCapabilityService,
     private val assistant: AiAssistantRunner,
-    private val globalSkills: GlobalSkillRepository
+    private val globalSkills: GlobalSkillRepository,
+    private val modelPreference: AiAssistantModelPreference
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(AiAssistantUiState())
     val state = mutableState.asStateFlow()
@@ -102,9 +105,13 @@ class AiAssistantViewModel @Inject constructor(
     fun refreshModels() {
         viewModelScope.launch {
             val models = withContext(Dispatchers.IO) { modelCatalog.listModels() }
-            val selected = mutableState.value.selectedModelId
+            val preferred = modelPreference.preferredModelId()
                 ?.takeIf { id -> models.any { it.id == id } }
-                ?: models.firstOrNull()?.id
+            val selected = selectAssistantModel(
+                mutableState.value.selectedModelId,
+                preferred,
+                models
+            )
             mutableState.update {
                 it.copy(models = models, selectedModelId = selected, answer = null, error = null)
             }
@@ -175,6 +182,7 @@ class AiAssistantViewModel @Inject constructor(
                 )
             }.onSuccess { answer ->
                 if (generation == scopeGeneration) {
+                    if (!answer.abstained) modelPreference.recordGroundedAnswer(model)
                     mutableState.update {
                         it.copy(
                             running = false,

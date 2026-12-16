@@ -129,6 +129,12 @@ internal fun AiAssistantDock(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        state.models.firstOrNull { it.id == state.selectedModelId }?.let {
+                            Text(
+                                "Recherchemodell: ${it.displayName} · JSON-/Tool-Agent separat bewertet",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                     TextButton(onClick = { expanded = false }) { Text("Einklappen") }
                 }
