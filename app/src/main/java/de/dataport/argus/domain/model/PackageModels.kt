@@ -1,6 +1,7 @@
 package de.dataport.argus.domain.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
 
 @Serializable
 data class ChecklistPackage(
@@ -17,6 +18,7 @@ data class ChecklistPackage(
     val schemas: Map<String, FieldSchema>,
     val tagCategories: List<TagCategory> = emptyList(),
     val knowledgeFacts: List<KnowledgeFact> = emptyList(),
+    val skills: List<SkillDefinition> = emptyList(),
     val sectionContexts: Map<String, InspectionSectionContext> = emptyMap(),
     val measureUpdates: List<MeasureUpdate> = emptyList(),
     val packageAnswers: List<PackageAnswer> = emptyList(),
@@ -93,4 +95,48 @@ data class KnowledgeFact(
     val confidence: String,
     val evidenceHints: List<String>,
     val questionIds: List<String>
+)
+
+@Serializable
+enum class SkillTool {
+    @SerialName("searchKnowledge")
+    SEARCH_KNOWLEDGE,
+    @SerialName("searchQuestions")
+    SEARCH_QUESTIONS,
+    @SerialName("getInspectionContext")
+    GET_INSPECTION_CONTEXT,
+    @SerialName("listTags")
+    LIST_TAGS;
+
+    val wireName: String
+        get() = when (this) {
+            SEARCH_KNOWLEDGE -> "searchKnowledge"
+            SEARCH_QUESTIONS -> "searchQuestions"
+            GET_INSPECTION_CONTEXT -> "getInspectionContext"
+            LIST_TAGS -> "listTags"
+        }
+}
+
+@Serializable
+enum class SkillOutputMode {
+    @SerialName("grounded_answer")
+    GROUNDED_ANSWER,
+    @SerialName("proposal")
+    PROPOSAL
+}
+
+@Serializable
+data class SkillDefinition(
+    val id: String,
+    val label: String,
+    val description: String,
+    val intents: List<String>,
+    val allowedTools: List<SkillTool>,
+    val citationRequired: Boolean,
+    val requiredCitationCategories: List<String> = emptyList(),
+    val requiredCitationSourceTypes: List<String> = emptyList(),
+    val guidelines: List<String>,
+    val outputMode: SkillOutputMode,
+    val maxToolCalls: Int,
+    val maxClaims: Int
 )

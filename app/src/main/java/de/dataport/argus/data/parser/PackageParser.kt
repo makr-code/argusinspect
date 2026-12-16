@@ -35,7 +35,8 @@ class PackageParser @Inject constructor(
     private val measureUpdateParser: MeasureUpdateParser,
     private val inspectionResultParser: InspectionResultParser,
     private val tagDefinitionParser: TagDefinitionParser,
-    private val knowledgeBaseParser: KnowledgeBaseParser
+    private val knowledgeBaseParser: KnowledgeBaseParser,
+    private val skillDefinitionParser: SkillDefinitionParser
 ) {
     constructor() : this(
         PresentationParser(),
@@ -43,7 +44,8 @@ class PackageParser @Inject constructor(
         MeasureUpdateParser(),
         InspectionResultParser(),
         TagDefinitionParser(),
-        KnowledgeBaseParser()
+        KnowledgeBaseParser(),
+        SkillDefinitionParser()
     )
 
     companion object {
@@ -512,6 +514,19 @@ class PackageParser @Inject constructor(
             val knowledgeFacts = layout.knowledge
                 ?.let { knowledgeBaseParser.parse(files.getValue(it), questions) }
                 .orEmpty()
+            val skills = layout.skills
+                ?.let { skillDefinitionParser.parse(files.getValue(it)) }
+                .orEmpty()
+            skills.forEach { skill ->
+                val unknownCategories = skill.requiredCitationCategories -
+                    knowledgeFacts.map { it.category }.toSet()
+                if (unknownCategories.isNotEmpty()) {
+                    throw PackageImportException(
+                        "Skill '${skill.id}' referenziert unbekannte Zitationskategorien: " +
+                            unknownCategories.sorted().joinToString()
+                    )
+                }
+            }
             if (sql.answers.any { it.questionId !in questions }) {
                 throw PackageImportException("Die SQL-Datei enthält Antworten zu unbekannten Prüfpunkten.")
             }
@@ -591,6 +606,7 @@ class PackageParser @Inject constructor(
                 schemas = schemas,
                 tagCategories = tagCategories,
                 knowledgeFacts = knowledgeFacts,
+                skills = skills,
                 sectionContexts = sectionContexts,
                 measureUpdates = measureUpdates,
                 packageAnswers = sql.answers,
@@ -633,6 +649,7 @@ class PackageParser @Inject constructor(
         val measureUpdates: String?,
         val tagDefinitions: String?,
         val knowledge: String?,
+        val skills: String?,
         val inspectionResults: String?,
         val integrityManifest: String?
     ) {
@@ -640,7 +657,7 @@ class PackageParser @Inject constructor(
             checklistDefinition, formSchema, packageData, uiDefinition, databaseContract, mediaContract, MANIFEST_PATH
         ) + sectionDocuments.flatMap { listOfNotNull(it.history, it.preAssignment) } +
             listOfNotNull(measureUpdates, tagDefinitions, inspectionResults) +
-            listOfNotNull(knowledge) +
+            listOfNotNull(knowledge, skills) +
             listOfNotNull(integrityManifest)
     }
 
@@ -702,7 +719,7 @@ class PackageParser @Inject constructor(
         val unknownStructure = structure.keys.filterNot {
             it in setOf(
                 "checklist_definition", "form_schema", "package_data",
-                "section_contexts", "measure_updates", "tag_definitions", "knowledge"
+                "section_contexts", "measure_updates", "tag_definitions", "knowledge", "skills"
             )
         }
         if (unknownStructure.isNotEmpty()) {
@@ -773,6 +790,7 @@ class PackageParser @Inject constructor(
             measureUpdates = measureUpdates,
             tagDefinitions = structure.optionalPath("tag_definitions"),
             knowledge = structure.optionalPath("knowledge"),
+            skills = structure.optionalPath("skills"),
             inspectionResults = inspectionResults,
             integrityManifest = integrityManifest
         )

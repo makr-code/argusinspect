@@ -80,6 +80,12 @@ class DemoPackagesTest {
         ))
         assertEquals(17, pkg.presentationPlan().questions.size)
         assertEquals(10, pkg.knowledgeFacts.size)
+        assertEquals(
+            listOf("genehmigung_recherche", "anlagenpruefung", "feststellungsentwurf"),
+            pkg.skills.map { it.id }
+        )
+        assertEquals("proposal", pkg.skills.single { it.id == "feststellungsentwurf" }
+            .outputMode.name.lowercase())
         assertTrue(pkg.knowledgeFacts.all { it.questionIds.isNotEmpty() })
         assertEquals(
             setOf("bereich.organisation", "thema.sicherheit", "nachweis.augenschein"),

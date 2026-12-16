@@ -4,6 +4,7 @@ structure:
   form_schema: forms.yaml
   package_data: data.sql
   knowledge: knowledge.yaml
+  skills: skills.yaml
 presentation:
   ui_definition: presentation.yaml
 storage:

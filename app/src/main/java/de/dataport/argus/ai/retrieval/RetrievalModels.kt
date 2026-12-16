@@ -12,7 +12,9 @@ data class KnowledgeCitation(
     val authority: Int,
     val confidence: String,
     val applicability: String,
-    val snippet: String
+    val snippet: String,
+    val category: String = "",
+    val sourceType: String = ""
 )
 
 data class QuestionSearchResult(

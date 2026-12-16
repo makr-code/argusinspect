@@ -8,16 +8,20 @@ import de.dataport.argus.ai.retrieval.AiInspectionContext
 import de.dataport.argus.ai.retrieval.KnowledgeCitation
 import de.dataport.argus.ai.retrieval.LocalRetrievalIndex
 import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.domain.model.SkillDefinition
+import de.dataport.argus.domain.model.SkillTool
 
 class ReadOnlyAgentToolSet(
     private val packageData: ChecklistPackage,
     private val inspectionContext: AiInspectionContext,
-    private val activeQuestion: ActiveQuestionContext? = null
+    private val activeQuestion: ActiveQuestionContext? = null,
+    private val skill: SkillDefinition? = null
 ) : ToolSet {
     private val index = LocalRetrievalIndex(packageData)
     private val lock = Any()
     private val mutableCalls = mutableListOf<AiToolCall>()
     private val mutableCitations = linkedMapOf<String, KnowledgeCitation>()
+    private val policy = skill?.let { SkillToolGuard(it) }
 
     @Tool(
         description = "Searches only the immutable local knowledge facts of the selected package. " +
@@ -27,6 +31,7 @@ class ReadOnlyAgentToolSet(
         @ToolParam(description = "The factual inspection question to search for.") query: String,
         @ToolParam(description = "Maximum results, from 1 to 8.") maxResults: Int = 8
     ): List<Map<String, Any?>> {
+        policy?.enter(SkillTool.SEARCH_KNOWLEDGE)
         val results = index.searchKnowledge(
             query,
             activeQuestion?.tagRefs.orEmpty(),
@@ -52,6 +57,7 @@ class ReadOnlyAgentToolSet(
         @ToolParam(description = "A topic, identifier or tag to find in the checklist.") query: String,
         @ToolParam(description = "Maximum results, from 1 to 12.") maxResults: Int = 12
     ): List<Map<String, Any?>> {
+        policy?.enter(SkillTool.SEARCH_QUESTIONS)
         val results = index.searchQuestions(query, activeQuestion?.tagRefs.orEmpty())
             .take(maxResults.coerceIn(1, 12))
         val serializableResults = results.map {
@@ -76,6 +82,7 @@ class ReadOnlyAgentToolSet(
 
     @Tool(description = "Returns a privacy-minimized, read-only summary of the current inspection scope.")
     fun getInspectionContext(): Map<String, Any?> {
+        policy?.enter(SkillTool.GET_INSPECTION_CONTEXT)
         val result = linkedMapOf(
             "packageId" to packageData.packageId,
             "packageVersion" to packageData.packageVersion,
@@ -100,9 +107,23 @@ class ReadOnlyAgentToolSet(
 
     @Tool(description = "Lists the package-defined tags available for scoped checklist searches.")
     fun listTags(): List<Map<String, Any>> {
+        policy?.enter(SkillTool.LIST_TAGS)
         val tags = index.listTags()
         synchronized(lock) { mutableCalls += AiToolCall("listTags", null, tags.size, tags) }
         return tags
+    }
+
+    private class SkillToolGuard(skill: SkillDefinition) {
+        private val allowed = skill.allowedTools.toSet()
+        private val maximumCalls = skill.maxToolCalls
+        private val lock = Any()
+        private var calls = 0
+
+        fun enter(tool: SkillTool) = synchronized(lock) {
+            check(tool in allowed) { "Tool $tool is not allowed by the selected skill" }
+            check(calls < maximumCalls) { "Selected skill tool budget exhausted" }
+            calls++
+        }
     }
 
     fun snapshot(): ReadOnlyToolSnapshot = synchronized(lock) {
@@ -120,7 +141,9 @@ class ReadOnlyAgentToolSet(
         "authority" to citation.authority,
         "confidence" to citation.confidence,
         "applicability" to citation.applicability,
-        "snippet" to citation.snippet
+        "snippet" to citation.snippet,
+        "category" to citation.category,
+        "sourceType" to citation.sourceType
     )
 }
 

@@ -23,6 +23,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import de.dataport.argus.ai.AiRuntimeAvailability
 import de.dataport.argus.ai.retrieval.AiInspectionContext
 import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.domain.model.SkillOutputMode
 
 @Composable
 internal fun AiAssistantScreen(
@@ -97,6 +98,15 @@ internal fun AiAssistantScreen(
             enabled = !state.running,
             modifier = Modifier.fillMaxWidth()
         )
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("Verwendete Aufgabe: ${state.selectedSkill.label}")
+                Text(state.selectedSkill.description)
+                if (state.selectedSkill.outputMode == SkillOutputMode.PROPOSAL) {
+                    Text("Unverbindlicher Entwurf · keine automatische Speicherung oder Übernahme")
+                }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = viewModel::ask,
@@ -117,9 +127,16 @@ internal fun AiAssistantScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        if (answer.abstained) "Keine belastbare KI-Antwort" else "Begründete Antwort",
+                        when {
+                            answer.abstained -> "Keine belastbare KI-Antwort"
+                            answer.outputMode == SkillOutputMode.PROPOSAL -> "Unverbindlicher Entwurf"
+                            else -> "Begründete Antwort"
+                        },
                         style = MaterialTheme.typography.titleMedium
                     )
+                    if (answer.skillLabel.isNotBlank()) {
+                        Text("Aufgabe: ${answer.skillLabel}")
+                    }
                     Text(answer.text)
                     answer.citations.forEach { citation ->
                         Card(Modifier.fillMaxWidth()) {

@@ -153,7 +153,9 @@ class LocalRetrievalIndex(private val packageData: ChecklistPackage) {
         authority = authorityLevel,
         confidence = confidence,
         applicability = applicability,
-        snippet = summary.take(320)
+        snippet = summary.take(320),
+        category = category,
+        sourceType = sourceType
     )
 
     private companion object {

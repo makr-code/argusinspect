@@ -1,0 +1,75 @@
+schema_version: "1.0"
+skills:
+  - id: genehmigung_recherche
+    label: Genehmigungsrecherche
+    description: Recherchiert allgemeine Genehmigungsgrundlagen und standortspezifische Bescheidangaben.
+    intents:
+      - genehmigung
+      - bescheid
+      - nebenbestimmung
+      - auflage
+    allowed_tools:
+      - searchKnowledge
+      - searchQuestions
+      - getInspectionContext
+    citation_required: true
+    required_citation_categories:
+      - Genehmigung und Betrieb
+      - Genehmigung und Nebenbestimmungen
+      - Änderungen und Genehmigung
+      - Standortbezogene Genehmigung
+    guidelines:
+      - Keine Rechtsberatung; aktuellen Bescheid und Rechtsstand fachrechtlich prüfen.
+      - Allgemeine Rechtsinhalte nicht als standortspezifische Bescheidpflicht ausgeben.
+      - Standortbezogene Aussagen ausdrücklich auf den hinterlegten Bescheidstand begrenzen.
+    output_mode: grounded_answer
+    max_tool_calls: 5
+    max_claims: 5
+  - id: anlagenpruefung
+    label: Anlagenprüfung
+    description: Unterstützt die belegte Prüfung von Sicherheit, Emissionen, Wasser und Störfallvorsorge.
+    intents:
+      - sicherheit
+      - emission
+      - wasser
+      - gewässerschutz
+      - störfall
+      - gas
+      - geruch
+    allowed_tools:
+      - searchKnowledge
+      - searchQuestions
+      - getInspectionContext
+    citation_required: true
+    required_citation_categories:
+      - Überwachung und Nachweise
+      - Gewässerschutz und Gärrestlager
+      - Gärrest und Lagerkapazität
+      - Anlagensicherheit und Gas
+      - Luftreinhaltung und Geruch
+      - Störfallvorsorge
+    guidelines:
+      - Sachstand von konkreten Messwerten, Prüfnachweisen und örtlichen Anforderungen trennen.
+      - Keine Aussage über Konformität ohne nachvollziehbaren lokalen Nachweis.
+    output_mode: grounded_answer
+    max_tool_calls: 6
+    max_claims: 6
+  - id: feststellungsentwurf
+    label: Entwurf einer Feststellung
+    description: Erstellt ausschließlich einen unverbindlichen Textentwurf aus lokal belegten Paketfakten.
+    intents:
+      - feststellung
+      - entwurf
+      - formulierung
+      - abweichung
+    allowed_tools:
+      - searchKnowledge
+      - searchQuestions
+      - getInspectionContext
+    citation_required: true
+    guidelines:
+      - Nur einen Entwurf formulieren; nichts automatisch speichern oder anwenden.
+      - Feststellung sachlich, prüfbar und ohne nicht belegte Konformitätsaussage formulieren.
+    output_mode: proposal
+    max_tool_calls: 5
+    max_claims: 4

@@ -4,12 +4,17 @@ import de.dataport.argus.ai.retrieval.ActiveQuestionContext
 import de.dataport.argus.ai.retrieval.AiInspectionContext
 import de.dataport.argus.ai.retrieval.KnowledgeCitation
 import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.domain.model.SkillDefinition
+import de.dataport.argus.domain.model.SkillOutputMode
 
 data class AiAnswer(
     val text: String,
     val citations: List<KnowledgeCitation>,
     val toolCalls: List<AiToolCall>,
-    val abstained: Boolean
+    val abstained: Boolean,
+    val skillId: String = "",
+    val skillLabel: String = "",
+    val outputMode: SkillOutputMode = SkillOutputMode.GROUNDED_ANSWER
 )
 
 data class AiAssistantRequest(
@@ -17,7 +22,8 @@ data class AiAssistantRequest(
     val packageData: ChecklistPackage,
     val inspectionContext: AiInspectionContext,
     val activeQuestion: ActiveQuestionContext? = null,
-    val model: AiModelDescriptor
+    val model: AiModelDescriptor,
+    val skill: SkillDefinition
 )
 
 interface AiAssistantRunner {

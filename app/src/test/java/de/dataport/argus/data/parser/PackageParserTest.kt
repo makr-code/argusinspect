@@ -87,6 +87,7 @@ class PackageParserTest {
         assertTrue(result.tagCategories.isEmpty())
         assertTrue(result.sections.single().questions.single().tagRefs.isEmpty())
         assertTrue(result.knowledgeFacts.isEmpty())
+        assertTrue(result.skills.isEmpty())
     }
 
     @Test

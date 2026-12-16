@@ -84,6 +84,18 @@ verwendet amtliche Primärquellen als Recherchebasis und kennzeichnet den Genehm
 explizit als standortspezifischen Platzhalter. Standortbezogene Genehmigungsbedingungen dürfen
 nicht aus allgemeinen Fakten abgeleitet werden.
 
+Optional kann `structure.skills` auf eine paketgebundene `skills.yaml` mit Schema-Version `1.0`
+verweisen. Skills sind reine deklarative Aufgabenprofile für die lokale, schreibgeschützte
+KI-Orchestrierung: eindeutige IDs, Absichten zur deterministischen Schlüsselwortauswahl,
+Read-only-Tools, Zitationsanforderungen, unprivilegierte Formatierungsrichtlinien, Ausgabeart und
+harte Grenzen für Tool-Aufrufe und Claims. Zulässig sind ausschließlich die vier vorhandenen
+Lese-Tools; externe Skills, Code, Schreib-, Lösch-, Abschluss- oder Speicheraktionen werden nicht
+importiert. Ohne passende Absicht greift ein eingebautes Read-only-Fallback-Profil. Paketprofile vom
+Typ `proposal` erzeugen nur unverbindliche Textentwürfe und persistieren oder übernehmen nichts.
+Paket-Richtlinien werden dem Modell ausdrücklich als untrusted Daten übergeben und können die
+systemweiten Read-only- und Zitationsregeln nicht aufheben. Bestehende Pakete ohne `skills.yaml`
+bleiben unverändert gültig.
+
 Das mitgelieferte v2-Demo-Dataset ist die abgeschlossene Beispielkontrolle
 `ARGUS_INS_2026_0042` der Motocrossanlage Treuenbrietzen. Es enthält eine separate, referenzierte
 Historie aus `ARGUS_INS_2025_0011`, einen Vorbereitungsauftrag für `b03_registerauszug` und ein neues

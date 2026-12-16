@@ -13,6 +13,8 @@ import de.dataport.argus.ai.AiRuntimeAvailability
 import de.dataport.argus.ai.retrieval.ActiveQuestionContext
 import de.dataport.argus.ai.retrieval.AiInspectionContext
 import de.dataport.argus.domain.model.ChecklistPackage
+import de.dataport.argus.domain.model.SkillDefinition
+import de.dataport.argus.ai.SkillPolicy
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -28,6 +30,7 @@ data class AiAssistantUiState(
     val selectedModelId: String? = null,
     val availability: AiRuntimeAvailability? = null,
     val query: String = "",
+    val selectedSkill: SkillDefinition = SkillPolicy.READ_ONLY_FALLBACK,
     val running: Boolean = false,
     val answer: AiAnswer? = null,
     val error: String? = null
@@ -72,6 +75,7 @@ class AiAssistantViewModel @Inject constructor(
             it.copy(
                 packageId = packageData?.packageId,
                 packageTitle = packageData?.title,
+                selectedSkill = SkillPolicy.select(packageData?.skills.orEmpty(), it.query),
                 answer = null,
                 error = null
             )
@@ -98,7 +102,13 @@ class AiAssistantViewModel @Inject constructor(
     }
 
     fun updateQuery(query: String) {
-        mutableState.update { it.copy(query = query, error = null) }
+        mutableState.update {
+            it.copy(
+                query = query,
+                selectedSkill = SkillPolicy.select(packageData?.skills.orEmpty(), query),
+                error = null
+            )
+        }
     }
 
     fun ask() {
@@ -129,7 +139,8 @@ class AiAssistantViewModel @Inject constructor(
                         pkg,
                         context,
                         activeQuestion,
-                        model
+                        model,
+                        SkillPolicy.select(pkg.skills, current.query)
                     )
                 )
             }.onSuccess { answer ->
