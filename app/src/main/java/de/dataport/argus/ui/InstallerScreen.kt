@@ -107,11 +107,12 @@ private fun InstallerContent(
             Text("KI-Modell ist bereits installiert und geprüft.")
         } else {
             Text("KI-Modell", style = MaterialTheme.typography.titleMedium)
-            Text("${model.file} · 2.5 GB (${model.size} Byte)")
+            Text("${model.file} · ${formatInstallerBytes(model.size)} (${model.size} Byte)")
             Text("Lizenz: ${model.license}")
             Text("Modellkarte: ${model.cardUrl}")
             Text(
-                "Der Download verbraucht etwa 2,5 GB mobilen oder WLAN-Datenverkehr und benötigt zusätzlich ausreichend privaten App-Speicher."
+                "Der Download verbraucht ${formatInstallerBytes(model.size)} mobilen oder " +
+                    "WLAN-Datenverkehr und benötigt ausreichend privaten App-Speicher."
             )
             Row(
                 modifier = Modifier
@@ -185,6 +186,11 @@ private fun canInstall(state: FirstRunInstallerUiState): Boolean {
 private fun hasPartialDownload(state: FirstRunInstallerUiState): Boolean =
     state.error?.contains("abgebrochen", ignoreCase = true) == true ||
         state.progress > 0 && state.progress < state.total
+
+private fun formatInstallerBytes(bytes: Long): String {
+    val mib = bytes / (1024.0 * 1024.0)
+    return if (mib >= 1024) "%.2f GiB".format(mib / 1024) else "%.1f MiB".format(mib)
+}
 
 private fun availabilityText(reason: String?): String = when (reason) {
     "no_release" -> "Derzeit ist kein GitHub-Release veröffentlicht."

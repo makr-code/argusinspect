@@ -11,7 +11,7 @@ class InstallerManifestParserTest {
     fun `manifest is parsed strictly`() {
         val manifest = InstallerManifestParser.parse(validManifest())
 
-        assertEquals(2481831936L, manifest.model.size)
+        assertEquals(613722264L, manifest.model.size)
         assertEquals("Apache-2.0", manifest.model.license)
         assertEquals("*.arguspkg.zip", manifest.packages.assetFilter)
     }
@@ -47,19 +47,19 @@ class InstallerManifestParserTest {
     }
 
     companion object {
-        private const val REVISION = "ee5aff3ceb300961612fa38b314dd4ff8dfabea0"
+        private const val REVISION = "8d42ab5f1db14cad987fac57aeb17d070f9e180d"
         private fun validManifest() = """
             schema: 1
             model:
               source: huggingface
-              repository: litert-community/gemma-4-E2B-it-litert-lm
-              file: gemma-4-E2B-it.litertlm
+              repository: litert-community/Qwen3-0.6B
+              file: Qwen3-0.6B.litertlm
               revision: $REVISION
-              url: https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/$REVISION/gemma-4-E2B-it.litertlm
-              size: 2481831936
-              sha256: 3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415
+              url: https://huggingface.co/litert-community/Qwen3-0.6B/resolve/$REVISION/Qwen3-0.6B.litertlm
+              size: 613722264
+              sha256: c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108
               license: Apache-2.0
-              card_url: https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm
+              card_url: https://huggingface.co/litert-community/Qwen3-0.6B
             packages:
               source: github-releases
               endpoint: https://api.github.com/repos/makr-code/argusinspect/releases

@@ -21,7 +21,8 @@ Mindestens Android 8.0 (API 26) ist erforderlich.
 
 Beim ersten Dashboard-Start prüft ARGUS ohne vollständigen Download, ob das unter
 `installers/manifest.yaml` festgelegte LiteRT-LM-Modell und passende GitHub-Release-Pakete verfügbar
-sind. Das Modell ist revisionsgebunden, 2.5 GB groß, unter Apache-2.0 verfügbar und wird vor jeder
+sind. Das bevorzugte Qwen3-0.6B-Modell ist revisionsgebunden, etwa 585 MiB groß, unter Apache-2.0
+verfügbar und wird vor jeder
 Installation per SHA-256 verifiziert. Der Download startet nie stillschweigend: Größe, mobile
 Datennutzung und Modelllizenz müssen ausdrücklich bestätigt werden. „Später / offline weiter“
 bleibt persistent und blockiert keine App-Funktion.
@@ -37,6 +38,10 @@ Das stabile Content-Release `content-v1.0.0` enthält zwei parser-validierte Pak
 `argus-agent-skills-1.0.arguspkg.zip` für lokale, zitationspflichtige Skill-Overlays und
 `argus-bimschg-law-1.0.arguspkg.zip` für BImSchG, AwSV, DüV, 12. BImSchV, TA Luft 2021 und TRAS 120.
 ARGUS erkennt und installiert mehrere passende Assets desselben GitHub-Releases.
+
+Größere Modelle können zusätzlich über den SHA-256-gesicherten Modellimport für den Diagnosebenchmark
+installiert werden. Der bevorzugte Erststartkandidat Qwen3-0.6B bleibt dabei unabhängig von bereits
+installierten Vergleichsmodellen wie Gemma 4 E2B.
 
 ## LiteRT-LM-Diagnose (Phase 0)
 
@@ -67,7 +72,7 @@ abgeschlossene Initialisierung, TTFT, positiver Decode-Durchsatz, gültiges JSON
 erwarteten Tools. Fehlen Läufe oder sind alle gesperrt, gibt es keinen Gewinner. Die Matrix ist nur
 Diagnose und trifft ausdrücklich keine automatische Produktiv-Modellauswahl.
 
-Auf einem verwalteten Pixel 9 API 36 wurden mit LiteRT-LM 0.20.1 drei vollständige Serienläufe des
+Auf einem verwalteten Pixel 9 API 36 wurden mit LiteRT-LM 0.20.1 vollständige Serienläufe des
 Hugging-Face-Modells `gemma-4-E2B-it.litertlm` ausgeführt. Initialisierung und erster Token waren
 verfügbar; die strikten End-to-End-Gates für exakte Ausgabe, strukturiertes JSON und Tool-Auswahl
 wurden nicht erfüllt. Daher wurde keine automatische Produktiv-Modellauswahl aktiviert. Die
