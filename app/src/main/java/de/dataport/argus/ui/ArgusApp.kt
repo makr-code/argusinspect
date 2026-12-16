@@ -984,6 +984,11 @@ fun ArgusApp(
                     )
                 }
             }
+            composable("app-update") {
+                Page("App-Update", showTitle = false) {
+                    AppUpdateScreen()
+                }
+            }
             if (BuildConfig.DEBUG) {
                 composable("ai-assistant") {
                     Page("Lokaler KI-Assistent", showTitle = false, scroll = false) {

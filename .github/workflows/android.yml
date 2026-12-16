@@ -142,8 +142,10 @@ jobs:
           export ARGUS_VERSION_NAME="${GITHUB_REF_NAME#v}"
           export ARGUS_VERSION_CODE="$((10000 + GITHUB_RUN_NUMBER))"
           ./gradlew assembleRelease
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose app/build/outputs/apk/release/*.apk
-          sha256sum app/build/outputs/apk/release/*.apk > app/build/outputs/apk/release/ARGUS-release-SHA256SUMS
+          apk="app/build/outputs/apk/release/argus-${ARGUS_VERSION_NAME}-${ARGUS_VERSION_CODE}.apk"
+          mv app/build/outputs/apk/release/app-release.apk "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$apk"
+          (cd "$(dirname "$apk")" && sha256sum "$(basename "$apk")" > "$(basename "$apk").sha256")
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -154,7 +156,9 @@ jobs:
         run: |
           tar -czf dist/ARGUS-instrumented-test-reports.tar.gz \
             -C dist/argusinspect-instrumented-test-reports .
-          assets=(app/build/outputs/apk/release/* dist/argusinspect-content-packages/* \
+          assets=(app/build/outputs/apk/release/argus-"${GITHUB_REF_NAME#v}"-*.apk \
+            app/build/outputs/apk/release/argus-"${GITHUB_REF_NAME#v}"-*.apk.sha256 \
+            dist/argusinspect-content-packages/* \
             dist/ARGUS-instrumented-test-reports.tar.gz)
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" "${assets[@]}" --clobber

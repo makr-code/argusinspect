@@ -31,6 +31,13 @@ monoton steigenden VersionCode aus `10000 + GitHub-Run-Nummer`, verifiziert die 
 `apksigner` und veröffentlicht
 APK, Content-Pakete und Prüfsummen gemeinsam im GitHub-Release.
 
+Die installierte App prüft stabile `v*`-Releases eigenständig. Nur Assets mit
+`argus-<version>-<versionCode>.apk` und gleichnamiger `.sha256` werden akzeptiert. ARGUS erzwingt
+höheren VersionCode, identischen Paketnamen/VersionName und dieselbe Release-Signatur wie die
+installierte App. Das geprüfte APK wird über `PackageInstaller` an Android übergeben; die Installation
+bleibt immer eine sichtbare Benutzerbestätigung. Nightly- und Debug-Releases werden nicht als
+Produktiv-Update angeboten.
+
 ## Komponenteninstallation
 
 Beim ersten Dashboard-Start prüft ARGUS ohne vollständigen Download, ob das unter

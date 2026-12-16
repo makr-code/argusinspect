@@ -64,6 +64,7 @@ internal val appDestinations = listOf(
     AppDestination("backup", "Datensicherung", "Datensicherung", NavigationGroup.ADMINISTRATION),
     AppDestination("inspections/unsynced", "Synchronisationsstatus", "Synchronisationsstatus", NavigationGroup.ADMINISTRATION),
     AppDestination("installer", "Installationen", "Installationen", NavigationGroup.ADMINISTRATION),
+    AppDestination("app-update", "App-Update", "App-Update", NavigationGroup.ADMINISTRATION),
     AppDestination("diagnostics", "Diagnose", "Diagnose", NavigationGroup.ADMINISTRATION)
 ) + if (BuildConfig.DEBUG) {
     listOf(
