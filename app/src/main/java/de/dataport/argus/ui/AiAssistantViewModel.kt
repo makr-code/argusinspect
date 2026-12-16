@@ -15,6 +15,7 @@ import de.dataport.argus.ai.retrieval.AiInspectionContext
 import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.SkillDefinition
 import de.dataport.argus.ai.SkillPolicy
+import de.dataport.argus.ai.GlobalSkillRepository
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -40,7 +41,8 @@ data class AiAssistantUiState(
 class AiAssistantViewModel @Inject constructor(
     private val modelCatalog: AiModelCatalog,
     private val capabilityService: AiCapabilityService,
-    private val assistant: AiAssistantRunner
+    private val assistant: AiAssistantRunner,
+    private val globalSkills: GlobalSkillRepository
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(AiAssistantUiState())
     val state = mutableState.asStateFlow()
@@ -75,7 +77,7 @@ class AiAssistantViewModel @Inject constructor(
             it.copy(
                 packageId = packageData?.packageId,
                 packageTitle = packageData?.title,
-                selectedSkill = SkillPolicy.select(packageData?.skills.orEmpty(), it.query),
+                selectedSkill = selectSkill(packageData?.skills.orEmpty(), it.query),
                 answer = null,
                 error = null
             )
@@ -105,7 +107,7 @@ class AiAssistantViewModel @Inject constructor(
         mutableState.update {
             it.copy(
                 query = query,
-                selectedSkill = SkillPolicy.select(packageData?.skills.orEmpty(), query),
+                selectedSkill = selectSkill(packageData?.skills.orEmpty(), query),
                 error = null
             )
         }
@@ -117,6 +119,12 @@ class AiAssistantViewModel @Inject constructor(
         val model = current.models.firstOrNull { it.id == current.selectedModelId }
         val pkg = packageData
         val context = inspectionContext
+        if (current.selectedSkill.id == SkillPolicy.READ_ONLY_FALLBACK.id) {
+            mutableState.update {
+                it.copy(error = "Globale Skill-Regeln konnten nicht geladen werden. Keine KI-Antwort erzeugt.")
+            }
+            return
+        }
         if (model == null || pkg == null || context == null) {
             mutableState.update {
                 it.copy(
@@ -140,7 +148,7 @@ class AiAssistantViewModel @Inject constructor(
                         context,
                         activeQuestion,
                         model,
-                        SkillPolicy.select(pkg.skills, current.query)
+                        selectSkill(pkg.skills, current.query)
                     )
                 )
             }.onSuccess { answer ->
@@ -169,4 +177,12 @@ class AiAssistantViewModel @Inject constructor(
             it.copy(availability = capabilityService.availability(modelId))
         }
     }
+
+    private fun selectSkill(packageSkills: List<SkillDefinition>, query: String): SkillDefinition =
+        runCatching {
+            val globalPackage = globalSkills.discover()
+            SkillPolicy.select(globalPackage, globalSkills::load, packageSkills, query)
+        }.getOrElse {
+            SkillPolicy.READ_ONLY_FALLBACK
+        }
 }

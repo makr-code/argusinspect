@@ -1,6 +1,7 @@
 schema_version: "1.0"
 skills:
   - id: genehmigung_recherche
+    base_skill: knowledge-grounding
     label: Genehmigungsrecherche
     description: Recherchiert allgemeine Genehmigungsgrundlagen und standortspezifische Bescheidangaben.
     intents:
@@ -26,6 +27,7 @@ skills:
     max_tool_calls: 5
     max_claims: 5
   - id: anlagenpruefung
+    base_skill: read-only-research
     label: Anlagenprüfung
     description: Unterstützt die belegte Prüfung von Sicherheit, Emissionen, Wasser und Störfallvorsorge.
     intents:
@@ -55,6 +57,7 @@ skills:
     max_tool_calls: 6
     max_claims: 6
   - id: feststellungsentwurf
+    base_skill: inspection-proposal
     label: Entwurf einer Feststellung
     description: Erstellt ausschließlich einen unverbindlichen Textentwurf aus lokal belegten Paketfakten.
     intents:

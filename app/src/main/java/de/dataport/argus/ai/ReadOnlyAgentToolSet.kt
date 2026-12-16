@@ -15,7 +15,8 @@ class ReadOnlyAgentToolSet(
     private val packageData: ChecklistPackage,
     private val inspectionContext: AiInspectionContext,
     private val activeQuestion: ActiveQuestionContext? = null,
-    private val skill: SkillDefinition? = null
+    private val skill: SkillDefinition? = null,
+    private val toolRegistry: AppToolRegistry = AppToolRegistry()
 ) : ToolSet {
     private val index = LocalRetrievalIndex(packageData)
     private val lock = Any()
@@ -31,7 +32,7 @@ class ReadOnlyAgentToolSet(
         @ToolParam(description = "The factual inspection question to search for.") query: String,
         @ToolParam(description = "Maximum results, from 1 to 8.") maxResults: Int = 8
     ): List<Map<String, Any?>> {
-        policy?.enter(SkillTool.SEARCH_KNOWLEDGE)
+        authorize(RegisteredToolInput.Search("searchKnowledge", query, maxResults), SkillTool.SEARCH_KNOWLEDGE)
         val results = index.searchKnowledge(
             query,
             activeQuestion?.tagRefs.orEmpty(),
@@ -57,7 +58,7 @@ class ReadOnlyAgentToolSet(
         @ToolParam(description = "A topic, identifier or tag to find in the checklist.") query: String,
         @ToolParam(description = "Maximum results, from 1 to 12.") maxResults: Int = 12
     ): List<Map<String, Any?>> {
-        policy?.enter(SkillTool.SEARCH_QUESTIONS)
+        authorize(RegisteredToolInput.Search("searchQuestions", query, maxResults), SkillTool.SEARCH_QUESTIONS)
         val results = index.searchQuestions(query, activeQuestion?.tagRefs.orEmpty())
             .take(maxResults.coerceIn(1, 12))
         val serializableResults = results.map {
@@ -82,7 +83,7 @@ class ReadOnlyAgentToolSet(
 
     @Tool(description = "Returns a privacy-minimized, read-only summary of the current inspection scope.")
     fun getInspectionContext(): Map<String, Any?> {
-        policy?.enter(SkillTool.GET_INSPECTION_CONTEXT)
+        authorize(RegisteredToolInput.None("getInspectionContext"), SkillTool.GET_INSPECTION_CONTEXT)
         val result = linkedMapOf(
             "packageId" to packageData.packageId,
             "packageVersion" to packageData.packageVersion,
@@ -107,10 +108,22 @@ class ReadOnlyAgentToolSet(
 
     @Tool(description = "Lists the package-defined tags available for scoped checklist searches.")
     fun listTags(): List<Map<String, Any>> {
-        policy?.enter(SkillTool.LIST_TAGS)
+        authorize(RegisteredToolInput.None("listTags"), SkillTool.LIST_TAGS)
         val tags = index.listTags()
         synchronized(lock) { mutableCalls += AiToolCall("listTags", null, tags.size, tags) }
         return tags
+    }
+
+    private fun authorize(input: RegisteredToolInput, tool: SkillTool) {
+        if (skill == null) {
+            check(toolRegistry.validate(input, noToolFallback).ok) {
+                "Registered tools require an effective global skill policy."
+            }
+        } else {
+            val validation = toolRegistry.validate(input, skill)
+            check(validation.ok) { validation.error?.message ?: "Registered tool call rejected." }
+            policy?.enter(tool)
+        }
     }
 
     private class SkillToolGuard(skill: SkillDefinition) {
@@ -145,6 +158,10 @@ class ReadOnlyAgentToolSet(
         "category" to citation.category,
         "sourceType" to citation.sourceType
     )
+
+    private companion object {
+        val noToolFallback = SkillPolicy.READ_ONLY_FALLBACK
+    }
 }
 
 data class AiToolCall(

@@ -11,7 +11,7 @@ import de.dataport.argus.domain.model.SkillDefinition
 internal fun validateAssistantResponse(
     raw: String,
     snapshot: ReadOnlyToolSnapshot,
-    skill: SkillDefinition = SkillPolicy.READ_ONLY_FALLBACK
+    skill: SkillDefinition
 ): AiAnswer {
     if (!SkillPolicy.executionIsAllowed(snapshot, skill)) {
         return abstainedAnswer(snapshot, skill)

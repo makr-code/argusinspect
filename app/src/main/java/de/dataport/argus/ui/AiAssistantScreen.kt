@@ -101,6 +101,7 @@ internal fun AiAssistantScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text("Verwendete Aufgabe: ${state.selectedSkill.label}")
+                Text("Globale Basis: ${state.selectedSkill.baseSkillId}")
                 Text(state.selectedSkill.description)
                 if (state.selectedSkill.outputMode == SkillOutputMode.PROPOSAL) {
                     Text("Unverbindlicher Entwurf · keine automatische Speicherung oder Übernahme")

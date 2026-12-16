@@ -85,16 +85,23 @@ explizit als standortspezifischen Platzhalter. Standortbezogene Genehmigungsbedi
 nicht aus allgemeinen Fakten abgeleitet werden.
 
 Optional kann `structure.skills` auf eine paketgebundene `skills.yaml` mit Schema-Version `1.0`
-verweisen. Skills sind reine deklarative Aufgabenprofile für die lokale, schreibgeschützte
-KI-Orchestrierung: eindeutige IDs, Absichten zur deterministischen Schlüsselwortauswahl,
-Read-only-Tools, Zitationsanforderungen, unprivilegierte Formatierungsrichtlinien, Ausgabeart und
-harte Grenzen für Tool-Aufrufe und Claims. Zulässig sind ausschließlich die vier vorhandenen
-Lese-Tools; externe Skills, Code, Schreib-, Lösch-, Abschluss- oder Speicheraktionen werden nicht
-importiert. Ohne passende Absicht greift ein eingebautes Read-only-Fallback-Profil. Paketprofile vom
-Typ `proposal` erzeugen nur unverbindliche Textentwürfe und persistieren oder übernehmen nichts.
-Paket-Richtlinien werden dem Modell ausdrücklich als untrusted Daten übergeben und können die
-systemweiten Read-only- und Zitationsregeln nicht aufheben. Bestehende Pakete ohne `skills.yaml`
-bleiben unverändert gültig.
+verweisen. Diese Skills sind ausschließlich eingeschränkte Overlays zu einem vertrauenswürdigen,
+app-eigenen Agent-Skills-Paket. Das Paket liegt unter
+`app/src/main/assets/skills/`, besitzt ein versioniertes `manifest.yaml` und verwendet Ordner mit
+`SKILL.md`-Frontmatter gemäß dem Agent Skills-Format. Es ist schreibgeschützt, offline und enthält
+keine ausführbaren Skripte. Paket-Skills referenzieren ihren globalen Basisskill über `base_skill`.
+Fehlt das Feld in einem älteren Paket, wird abhängig vom Ausgabeformat eine sichere bestehende
+Basis gewählt.
+
+Das daneben liegende versionierte `tool-manifest.yaml` definiert JSON-Schemata, Auth-Scope und
+Side-Effect-Klasse für die vier registrierten Read-only-Tools. Skills dürfen nur diese IDs
+verwenden; beliebige Funktionen, Skripte und Schreibwerkzeuge werden nicht registriert. Effektive
+Tools sind die Schnittmenge aus globaler und paketlokaler Auswahl, Budgets werden auf Minimum
+reduziert und Zitationspflicht bleibt bestehen. Ein Paket kann weder schreibende Werkzeuge noch
+einen Proposal-Modus hinzufügen, wenn seine globale Basis dies nicht erlaubt. Global-Regeln werden
+lazy geladen und globale sowie paketbezogene Richtlinien dem Modell in privilegierter bzw.
+untrusted Reihenfolge übergeben. Kann das globale Paket nicht geladen werden, ist die Ausführung
+fail-closed gesperrt. Bestehende Pakete ohne `skills.yaml` bleiben gültig.
 
 Das mitgelieferte v2-Demo-Dataset ist die abgeschlossene Beispielkontrolle
 `ARGUS_INS_2026_0042` der Motocrossanlage Treuenbrietzen. Es enthält eine separate, referenzierte

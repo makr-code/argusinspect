@@ -1,0 +1,13 @@
+schema_version: "1.0"
+package_id: argus_global
+version: "1.0.0"
+skills:
+  - name: read-only-research
+    description: Bounded read-only research over the local inspection package and its cited evidence.
+    path: skills/read-only-research/SKILL.md
+  - name: knowledge-grounding
+    description: Ground factual answers in retrieved local evidence while distinguishing general and site-specific knowledge.
+    path: skills/knowledge-grounding/SKILL.md
+  - name: inspection-proposal
+    description: Create an uncommitted, citation-grounded draft for a possible inspection finding.
+    path: skills/inspection-proposal/SKILL.md

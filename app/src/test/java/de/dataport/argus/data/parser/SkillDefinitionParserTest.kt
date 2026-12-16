@@ -31,6 +31,7 @@ class SkillDefinitionParserTest {
     fun `parses strict skill definition`() {
         val skill = parser.parse(valid).single()
         assertEquals("research", skill.id)
+        assertEquals("read-only-research", skill.baseSkillId)
         assertEquals(SkillOutputMode.GROUNDED_ANSWER, skill.outputMode)
         assertEquals(listOf("law"), skill.requiredCitationSourceTypes)
     }
@@ -45,6 +46,12 @@ class SkillDefinitionParserTest {
         }
         assertThrows(PackageImportException::class.java) {
             parser.parse(valid.replace("max_tool_calls: 3", "max_tool_calls: 9"))
+        }
+        assertThrows(PackageImportException::class.java) {
+            parser.parse(valid.replace(
+                "label: Recherche",
+                "base_skill: external-skill\n    label: Recherche"
+            ))
         }
     }
 }

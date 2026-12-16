@@ -115,6 +115,12 @@ enum class SkillTool {
             GET_INSPECTION_CONTEXT -> "getInspectionContext"
             LIST_TAGS -> "listTags"
         }
+
+    companion object {
+        fun fromWireName(value: String): SkillTool =
+            entries.firstOrNull { it.wireName == value }
+                ?: throw IllegalArgumentException("Unknown tool '$value'.")
+    }
 }
 
 @Serializable
@@ -128,6 +134,7 @@ enum class SkillOutputMode {
 @Serializable
 data class SkillDefinition(
     val id: String,
+    val baseSkillId: String = "",
     val label: String,
     val description: String,
     val intents: List<String>,
@@ -135,6 +142,7 @@ data class SkillDefinition(
     val citationRequired: Boolean,
     val requiredCitationCategories: List<String> = emptyList(),
     val requiredCitationSourceTypes: List<String> = emptyList(),
+    val globalGuidelines: List<String> = emptyList(),
     val guidelines: List<String>,
     val outputMode: SkillOutputMode,
     val maxToolCalls: Int,

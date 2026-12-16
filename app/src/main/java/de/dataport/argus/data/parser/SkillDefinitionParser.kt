@@ -27,7 +27,7 @@ class SkillDefinitionParser @Inject constructor() {
             val item = raw as? Map<*, *>
                 ?: throw PackageImportException("Skill ${index + 1} ist ungültig.")
             allowed(
-                item, "id", "label", "description", "intents", "allowed_tools",
+                item, "id", "base_skill", "label", "description", "intents", "allowed_tools",
                 "citation_required", "required_citation_categories",
                 "required_citation_source_types", "guidelines", "output_mode",
                 "max_tool_calls", "max_claims"
@@ -47,6 +47,16 @@ class SkillDefinitionParser @Inject constructor() {
                 ?: throw PackageImportException("citation_required muss ein Boolean sein.")
             val maxToolCalls = item.integer("max_tool_calls", 1, 8)
             val maxClaims = item.integer("max_claims", 1, 8)
+            val baseSkillId = (item["base_skill"] as? String)?.takeIf(String::isNotBlank)
+                ?: when (outputMode) {
+                    SkillOutputMode.PROPOSAL -> "inspection-proposal"
+                    SkillOutputMode.GROUNDED_ANSWER -> "read-only-research"
+                }
+            if (baseSkillId !in GLOBAL_SKILLS) {
+                throw PackageImportException(
+                    "Skill '${item.required("id")}' referenziert unbekannten globalen Skill '$baseSkillId'."
+                )
+            }
             val sourceTypes = item.optionalStrings("required_citation_source_types")
             val unknownSourceTypes = sourceTypes - SOURCE_TYPES
             if (unknownSourceTypes.isNotEmpty()) {
@@ -57,6 +67,7 @@ class SkillDefinitionParser @Inject constructor() {
             }
             SkillDefinition(
                 id = item.required("id"),
+                baseSkillId = baseSkillId,
                 label = item.required("label"),
                 description = item.required("description"),
                 intents = item.strings("intents"),
@@ -120,6 +131,9 @@ class SkillDefinitionParser @Inject constructor() {
     }
 
     private companion object {
+        val GLOBAL_SKILLS = setOf(
+            "read-only-research", "knowledge-grounding", "inspection-proposal"
+        )
         val SOURCE_TYPES = setOf(
             "law", "regulation", "technical_rule", "authority_guidance", "site_specific"
         )
