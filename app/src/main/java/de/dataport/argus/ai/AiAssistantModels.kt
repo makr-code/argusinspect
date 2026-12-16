@@ -14,7 +14,8 @@ data class AiAnswer(
     val abstained: Boolean,
     val skillId: String = "",
     val skillLabel: String = "",
-    val outputMode: SkillOutputMode = SkillOutputMode.GROUNDED_ANSWER
+    val outputMode: SkillOutputMode = SkillOutputMode.GROUNDED_ANSWER,
+    val proposals: List<AiProposal> = emptyList()
 )
 
 data class AiAssistantRequest(
@@ -23,7 +24,8 @@ data class AiAssistantRequest(
     val inspectionContext: AiInspectionContext,
     val activeQuestion: ActiveQuestionContext? = null,
     val model: AiModelDescriptor,
-    val skill: SkillDefinition
+    val skill: SkillDefinition,
+    val requestId: String = java.util.UUID.randomUUID().toString()
 )
 
 interface AiAssistantRunner {

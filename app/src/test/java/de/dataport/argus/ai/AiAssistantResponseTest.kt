@@ -138,6 +138,47 @@ class AiAssistantResponseTest {
         assertTrue(prompt.contains("unverbindlichen Entwurf"))
     }
 
+    @Test
+    fun `proposal response requires an existing cited proposal id`() {
+        val proposal = FindingProposal(
+            category = "Nachweis",
+            location = "",
+            text = "Emissionsmessung gemäß Norm 1 ist nachweisbar",
+            evidence = "Emissionsmessung gemäß Norm 1 ist nachweisbar",
+            sectionId = "section-1",
+            proposalId = "proposal-1",
+            citationIds = listOf("fact-1"),
+            sourceSkillId = "test",
+            requestId = "request-1",
+            inspectionId = "inspection-1",
+            createdAt = "2026-01-01T00:00:00Z"
+        )
+        val proposalSkill = skill().copy(
+            baseSkillId = "inspection-proposal",
+            outputMode = SkillOutputMode.PROPOSAL,
+            allowedTools = listOf(SkillTool.SEARCH_KNOWLEDGE, SkillTool.DRAFT_FINDING)
+        )
+        val snapshot = ReadOnlyToolSnapshot(
+            listOf(AiToolCall("draftFinding", null, 1)),
+            listOf(citation),
+            listOf(ProposalEnvelope("proposal-1", "finding", proposal))
+        )
+        val valid = validateAssistantResponse(
+            """{"claims":[{"text":"Emissionsmessung gemäß Norm 1 ist nachweisbar","citationIds":["fact-1"]}],"proposalIds":["proposal-1"],"abstained":false}""",
+            snapshot,
+            proposalSkill
+        )
+        assertFalse(valid.abstained)
+        assertEquals(proposal, valid.proposals.single())
+
+        val unknown = validateAssistantResponse(
+            """{"claims":[{"text":"Emissionsmessung gemäß Norm 1 ist nachweisbar","citationIds":["fact-1"]}],"proposalIds":["invented"],"abstained":false}""",
+            snapshot,
+            proposalSkill
+        )
+        assertTrue(unknown.abstained)
+    }
+
     private fun skill(maxCalls: Int = 2, maxClaims: Int = 2) = SkillDefinition(
         id = "test",
         label = "Test",

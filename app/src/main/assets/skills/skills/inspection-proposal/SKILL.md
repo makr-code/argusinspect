@@ -3,7 +3,7 @@ name: inspection-proposal
 description: Create an uncommitted, citation-grounded draft for a possible inspection finding.
 license: MIT
 compatibility: ARGUS Android offline; no network
-allowed-tools: searchKnowledge searchQuestions getInspectionContext listTags
+allowed-tools: searchKnowledge searchQuestions getInspectionContext listTags draftFinding draftFollowUp
 metadata:
   version: "1.0.0"
   output-mode: proposal
@@ -32,4 +32,5 @@ insufficient, abstain rather than proposing an unsupported finding.
 
 ## Output
 
-Produce only an editable, explicitly nonbinding draft and cite its factual basis.
+Call `draftFinding` or `draftFollowUp` after retrieving evidence. Produce only an editable,
+explicitly nonbinding proposal and cite its factual basis. The tools do not persist or apply data.

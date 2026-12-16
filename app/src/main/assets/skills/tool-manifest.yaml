@@ -50,3 +50,106 @@ tools:
     output_schema:
       type: array
       items: {type: object}
+  - id: draftFinding
+    executor: draftFinding
+    description: Create an in-memory, citation-grounded finding proposal without persistence.
+    side_effect_class: PROPOSAL_ONLY
+    auth_scope: proposal:in-memory
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [category, text, evidence, sectionId, citationIds]
+      properties:
+        category: {type: string, minLength: 1, maxLength: 120}
+        location: {type: string, maxLength: 500}
+        text: {type: string, minLength: 1, maxLength: 4000}
+        operatorStatement: {type: string, maxLength: 4000}
+        evidence: {type: string, minLength: 1, maxLength: 4000}
+        assessment: {type: string, maxLength: 4000}
+        actionRequired: {type: string, maxLength: 4000}
+        responsible: {type: string, maxLength: 240}
+        dueDate: {type: string, maxLength: 10}
+        sectionId: {type: string, minLength: 1, maxLength: 120}
+        questionId: {type: string, maxLength: 120}
+        citationIds:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items: {type: string, maxLength: 120}
+    output_schema:
+      type: object
+      additionalProperties: false
+      required: [proposalId, type, requestId, sourceSkillId, inspectionId, createdAt, citationIds, evidence, proposal]
+      properties:
+        proposalId: {type: string, maxLength: 40}
+        type: {const: finding}
+        requestId: {type: string, maxLength: 40}
+        sourceSkillId: {type: string, maxLength: 120}
+        inspectionId: {type: string, maxLength: 120}
+        createdAt: {type: string, maxLength: 40}
+        citationIds: {type: array, maxItems: 8, items: {type: string, maxLength: 120}}
+        evidence: {type: string, maxLength: 4000}
+        proposal:
+          type: object
+          additionalProperties: false
+          required: [category, location, text, operatorStatement, evidence, assessment, actionRequired, responsible, dueDate, sectionId, questionId]
+          properties:
+            category: {type: string, maxLength: 120}
+            location: {type: string, maxLength: 500}
+            text: {type: string, maxLength: 4000}
+            operatorStatement: {type: string, maxLength: 4000}
+            evidence: {type: string, maxLength: 4000}
+            assessment: {type: string, maxLength: 4000}
+            actionRequired: {type: string, maxLength: 4000}
+            responsible: {type: string, maxLength: 240}
+            dueDate: {type: string, maxLength: 10}
+            sectionId: {type: string, maxLength: 120}
+            questionId: {type: [string, "null"], maxLength: 120}
+  - id: draftFollowUp
+    executor: draftFollowUp
+    description: Create an in-memory, citation-grounded follow-up proposal without persistence.
+    side_effect_class: PROPOSAL_ONLY
+    auth_scope: proposal:in-memory
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [kind, evidence, citationIds]
+      properties:
+        kind: {enum: [action, document]}
+        title: {type: string, maxLength: 500}
+        description: {type: string, maxLength: 4000}
+        responsible: {type: string, maxLength: 240}
+        dueDate: {type: string, maxLength: 10}
+        questionId: {type: string, maxLength: 120}
+        findingId: {type: string, maxLength: 120}
+        evidence: {type: string, minLength: 1, maxLength: 4000}
+        citationIds:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items: {type: string, maxLength: 120}
+    output_schema:
+      type: object
+      additionalProperties: false
+      required: [proposalId, type, requestId, sourceSkillId, inspectionId, createdAt, citationIds, evidence, proposal]
+      properties:
+        proposalId: {type: string, maxLength: 40}
+        type: {const: followUp}
+        requestId: {type: string, maxLength: 40}
+        sourceSkillId: {type: string, maxLength: 120}
+        inspectionId: {type: string, maxLength: 120}
+        createdAt: {type: string, maxLength: 40}
+        citationIds: {type: array, maxItems: 8, items: {type: string, maxLength: 120}}
+        evidence: {type: string, maxLength: 4000}
+        proposal:
+          type: object
+          additionalProperties: false
+          required: [kind, title, description, responsible, dueDate, questionId, findingId]
+          properties:
+            kind: {enum: [action, document]}
+            title: {type: string, maxLength: 500}
+            description: {type: string, maxLength: 4000}
+            responsible: {type: string, maxLength: 240}
+            dueDate: {type: string, maxLength: 10}
+            questionId: {type: [string, "null"], maxLength: 120}
+            findingId: {type: [string, "null"], maxLength: 120}

@@ -30,12 +30,15 @@ import de.dataport.argus.diagnostics.DiagnosticOperation
 import de.dataport.argus.diagnostics.DiagnosticReportRepository
 import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.FollowUpKind
+import de.dataport.argus.ai.FindingProposal
+import de.dataport.argus.ai.FollowUpProposal
 import de.dataport.argus.domain.model.FollowUpStatus
 import de.dataport.argus.domain.model.initialResponses
 import de.dataport.argus.security.InspectionEnvelope
 import de.dataport.argus.security.AppLockManager
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -508,6 +511,57 @@ class ArgusViewModel @Inject constructor(
             )
         }
     }
+
+    fun applyAiFindingProposal(proposal: FindingProposal): Boolean {
+        if (selectedId.value != proposal.inspectionId) {
+            mutableMessage.value = "Der KI-Entwurf gehört zu einer anderen Kontrolle und wurde nicht übernommen."
+            return false
+        }
+        if (!isValidProposalDate(proposal.dueDate)) {
+            mutableMessage.value = "Das Fälligkeitsdatum des KI-Entwurfs ist ungültig."
+            return false
+        }
+        saveFinding(
+            sectionId = proposal.sectionId,
+            category = proposal.category,
+            location = proposal.location,
+            text = proposal.text,
+            operatorStatement = proposal.operatorStatement,
+            evidence = proposal.evidence,
+            assessment = proposal.assessment,
+            actionRequired = proposal.actionRequired,
+            responsiblePerson = proposal.responsible,
+            dueDate = proposal.dueDate
+        )
+        return true
+    }
+
+    fun applyAiFollowUpProposal(proposal: FollowUpProposal): Boolean {
+        if (selectedId.value != proposal.inspectionId) {
+            mutableMessage.value = "Der KI-Entwurf gehört zu einer anderen Kontrolle und wurde nicht übernommen."
+            return false
+        }
+        if (!isValidProposalDate(proposal.dueDate)) {
+            mutableMessage.value = "Das Fälligkeitsdatum des KI-Entwurfs ist ungültig."
+            return false
+        }
+        addFollowUp(
+            kind = runCatching { FollowUpKind.fromValue(proposal.kind) }.getOrElse {
+                mutableMessage.value = "Die Art der KI-Nachbearbeitung ist ungültig."
+                return false
+            },
+            title = proposal.title,
+            description = proposal.description,
+            questionId = proposal.questionId,
+            findingId = proposal.findingId,
+            responsiblePerson = proposal.responsible,
+            dueDate = proposal.dueDate
+        )
+        return true
+    }
+
+    private fun isValidProposalDate(value: String): Boolean =
+        value.isBlank() || runCatching { LocalDate.parse(value) }.isSuccess
 
     fun updateFollowUp(
         item: FollowUpItemEntity,

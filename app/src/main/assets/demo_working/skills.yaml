@@ -13,6 +13,8 @@ skills:
       - searchKnowledge
       - searchQuestions
       - getInspectionContext
+      - draftFinding
+      - draftFollowUp
     citation_required: true
     required_citation_categories:
       - Genehmigung und Betrieb

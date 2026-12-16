@@ -94,8 +94,12 @@ Fehlt das Feld in einem älteren Paket, wird abhängig vom Ausgabeformat eine si
 Basis gewählt.
 
 Das daneben liegende versionierte `tool-manifest.yaml` definiert JSON-Schemata, Auth-Scope und
-Side-Effect-Klasse für die vier registrierten Read-only-Tools. Skills dürfen nur diese IDs
-verwenden; beliebige Funktionen, Skripte und Schreibwerkzeuge werden nicht registriert. Effektive
+Side-Effect-Klasse für die registrierten Read-only- und Proposal-only-Tools. Skills dürfen nur diese
+IDs verwenden; beliebige Funktionen, Skripte und Schreibwerkzeuge werden nicht registriert. Proposal-
+Werkzeuge erzeugen ausschließlich zitationsgebundene Entwürfe im aktuellen Antwort-Snapshot und
+rufen keine Datenbank an. Feststellungen und Nachbearbeitungen können erst nach Bearbeitung und
+einer separaten Bestätigung durch die prüfende Person in bestehende Eingabemethoden übernommen
+werden; ein Kontrollwechsel macht den Entwurf ungültig. Effektive
 Tools sind die Schnittmenge aus globaler und paketlokaler Auswahl, Budgets werden auf Minimum
 reduziert und Zitationspflicht bleibt bestehen. Ein Paket kann weder schreibende Werkzeuge noch
 einen Proposal-Modus hinzufügen, wenn seine globale Basis dies nicht erlaubt. Global-Regeln werden

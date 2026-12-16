@@ -33,7 +33,9 @@ data class AiInspectionContext(
     val questionCount: Int,
     val completedSectionCount: Int,
     val activeSectionId: String? = null,
-    val activeQuestionId: String? = null
+    val activeQuestionId: String? = null,
+    val inspectionId: String = "",
+    val findingIds: Set<String> = emptySet()
 )
 
 data class ActiveQuestionContext(

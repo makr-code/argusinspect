@@ -106,7 +106,11 @@ enum class SkillTool {
     @SerialName("getInspectionContext")
     GET_INSPECTION_CONTEXT,
     @SerialName("listTags")
-    LIST_TAGS;
+    LIST_TAGS,
+    @SerialName("draftFinding")
+    DRAFT_FINDING,
+    @SerialName("draftFollowUp")
+    DRAFT_FOLLOW_UP;
 
     val wireName: String
         get() = when (this) {
@@ -114,6 +118,8 @@ enum class SkillTool {
             SEARCH_QUESTIONS -> "searchQuestions"
             GET_INSPECTION_CONTEXT -> "getInspectionContext"
             LIST_TAGS -> "listTags"
+            DRAFT_FINDING -> "draftFinding"
+            DRAFT_FOLLOW_UP -> "draftFollowUp"
         }
 
     companion object {

@@ -24,11 +24,13 @@ import de.dataport.argus.ai.AiRuntimeAvailability
 import de.dataport.argus.ai.retrieval.AiInspectionContext
 import de.dataport.argus.domain.model.ChecklistPackage
 import de.dataport.argus.domain.model.SkillOutputMode
+import de.dataport.argus.ai.AiProposal
 
 @Composable
 internal fun AiAssistantScreen(
     packageData: ChecklistPackage?,
     inspectionContext: AiInspectionContext?,
+    onApplyProposal: (AiProposal) -> Boolean = { false },
     viewModel: AiAssistantViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
@@ -165,6 +167,17 @@ internal fun AiAssistantScreen(
                             "Verwendete Read-only-Tools: " + answer.toolCalls.joinToString {
                                 "${it.name} (${it.resultCount})"
                             }
+                        )
+                    }
+                    answer.proposals.forEach { proposal ->
+                        AiProposalReview(
+                            proposal = proposal,
+                            onApply = {
+                                if (onApplyProposal(it)) {
+                                    viewModel.dismissProposal(proposal.proposalId)
+                                }
+                            },
+                            onDismiss = { viewModel.dismissProposal(proposal.proposalId) }
                         )
                     }
                     OutlinedButton(onClick = viewModel::ask, enabled = !state.running) {

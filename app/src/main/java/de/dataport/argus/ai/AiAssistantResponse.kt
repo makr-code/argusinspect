@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import de.dataport.argus.domain.model.SkillDefinition
+import de.dataport.argus.domain.model.SkillOutputMode
 
 internal fun validateAssistantResponse(
     raw: String,
@@ -19,12 +20,21 @@ internal fun validateAssistantResponse(
     val json = runCatching {
         Json.parseToJsonElement(raw.trim()) as? JsonObject
     }.getOrNull() ?: return abstainedAnswer(snapshot, skill)
-    if (json.keys != REQUIRED_KEYS) return abstainedAnswer(snapshot, skill)
+    val requiredKeys = if (skill.outputMode == SkillOutputMode.PROPOSAL) {
+        PROPOSAL_REQUIRED_KEYS
+    } else {
+        REQUIRED_KEYS
+    }
+    if (json.keys != requiredKeys) return abstainedAnswer(snapshot, skill)
 
-    val modelAbstained = (json["abstained"] as? JsonPrimitive)?.booleanOrNull == true
+    val abstainedValue = json["abstained"] as? JsonPrimitive
+        ?: return abstainedAnswer(snapshot, skill)
+    if (abstainedValue.isString) return abstainedAnswer(snapshot, skill)
+    val modelAbstained = abstainedValue.booleanOrNull
+        ?: return abstainedAnswer(snapshot, skill)
     val rawClaims = json["claims"] as? JsonArray
         ?: return abstainedAnswer(snapshot, skill)
-    if (rawClaims.any { it !is JsonObject }) {
+    if (rawClaims.any { it !is JsonObject || it.keys != CLAIM_KEYS }) {
         return abstainedAnswer(snapshot, skill)
     }
     val claims = rawClaims.filterIsInstance<JsonObject>()
@@ -46,10 +56,9 @@ internal fun validateAssistantResponse(
             ?.contentOrNull
             ?.trim()
             .orEmpty()
-        val ids = (claim["citationIds"] as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content }
-            ?.distinct()
-            .orEmpty()
+        val ids = stringArray(claim["citationIds"])
+            ?.takeIf { it.isNotEmpty() && it.size <= MAX_CITATIONS }
+            ?: return@mapNotNull null
         val cited = ids.mapNotNull(available::get)
         if (
             text.isBlank() ||
@@ -64,6 +73,29 @@ internal fun validateAssistantResponse(
         }
     }
     if (groundedClaims.size != claims.size) return abstainedAnswer(snapshot, skill)
+    val proposals = if (skill.outputMode == SkillOutputMode.PROPOSAL) {
+        val rawProposalIds = stringArray(json["proposalIds"])
+            ?: return abstainedAnswer(snapshot, skill)
+        val proposalIds = rawProposalIds.distinct()
+        val availableProposals = snapshot.proposals.associateBy { it.id }
+        if (
+            proposalIds.isEmpty() ||
+            proposalIds.size != rawProposalIds.size ||
+            proposalIds.size > skill.maxClaims ||
+            proposalIds.size != snapshot.proposals.size ||
+            proposalIds.any { it !in availableProposals } ||
+            snapshot.proposals.any { envelope ->
+                envelope.proposal.sourceSkillId != skill.id ||
+                    envelope.proposal.citationIds.any { it !in available }
+            }
+        ) {
+            return abstainedAnswer(snapshot, skill)
+        }
+        proposalIds.map { availableProposals.getValue(it).proposal }
+    } else {
+        if (snapshot.proposals.isNotEmpty()) return abstainedAnswer(snapshot, skill)
+        emptyList()
+    }
     val citations = groundedClaims.flatMap { it.second }.distinctBy { it.factId }
     val text = groundedClaims.joinToString("\n\n") { "• ${it.first}" }
     return AiAnswer(
@@ -73,11 +105,12 @@ internal fun validateAssistantResponse(
         abstained = false,
         skillId = skill.id,
         skillLabel = skill.label,
-        outputMode = skill.outputMode
+        outputMode = skill.outputMode,
+        proposals = proposals
     )
 }
 
-private fun claimSupportedByEvidence(
+internal fun claimSupportedByEvidence(
     claim: String,
     citations: List<de.dataport.argus.ai.retrieval.KnowledgeCitation>
 ): Boolean {
@@ -88,6 +121,12 @@ private fun claimSupportedByEvidence(
         .toSet()
     val overlap = claimTerms.count(evidenceTerms::contains)
     return overlap >= 2 && overlap.toDouble() / claimTerms.size >= 0.2
+}
+
+private fun stringArray(value: kotlinx.serialization.json.JsonElement?): List<String>? {
+    val values = value as? JsonArray ?: return null
+    if (values.any { it !is JsonPrimitive || !it.isString }) return null
+    return values.map { (it as JsonPrimitive).content }
 }
 
 private fun significantTerms(value: String): Set<String> = value
@@ -111,7 +150,10 @@ private const val NO_GROUNDED_ANSWER =
     "Die lokale Wissensbasis enthält dafür keine belastbaren Angaben. Keine Antwort erzeugt."
 
 private val REQUIRED_KEYS = setOf("claims", "abstained")
+private val PROPOSAL_REQUIRED_KEYS = setOf("claims", "proposalIds", "abstained")
+private val CLAIM_KEYS = setOf("text", "citationIds")
 private const val MAX_CLAIM_CHARS = 800
+private const val MAX_CITATIONS = 8
 private val STOP_WORDS = setOf(
     "dass", "eine", "einer", "eines", "kann", "muss", "soll", "sowie",
     "werden", "wurde", "nicht", "sind", "durch", "diese", "dieser", "nach"

@@ -172,6 +172,14 @@ class AiAssistantViewModel @Inject constructor(
         answerJob?.cancel()
     }
 
+    fun dismissProposal(proposalId: String) {
+        mutableState.update { state ->
+            state.copy(answer = state.answer?.copy(
+                proposals = state.answer.proposals.filterNot { it.proposalId == proposalId }
+            ))
+        }
+    }
+
     private fun updateAvailability(modelId: String?) {
         mutableState.update {
             it.copy(availability = capabilityService.availability(modelId))

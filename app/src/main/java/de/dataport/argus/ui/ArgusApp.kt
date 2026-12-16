@@ -932,16 +932,29 @@ fun ArgusApp(
                         val context = activeInspection?.let { current ->
                             val questionIds = responses.map { it.questionId }.toSet()
                             AiInspectionContext(
+                                inspectionId = current.inspectionId,
                                 status = current.status,
                                 responseCount = responses.size,
                                 answeredQuestionCount = questionIds.size,
                                 sectionCount = selectedPackage?.sections?.size ?: 0,
                                 questionCount = selectedPackage?.sections
                                     ?.sumOf { it.questions.size } ?: 0,
-                                completedSectionCount = progress.count { it.status == "completed" }
+                                completedSectionCount = progress.count { it.status == "completed" },
+                                findingIds = findings.mapTo(mutableSetOf()) { it.findingId }
                             )
                         }
-                        AiAssistantScreen(selectedPackage, context)
+                        AiAssistantScreen(
+                            selectedPackage,
+                            context,
+                            onApplyProposal = { proposal ->
+                                when (proposal) {
+                                    is de.dataport.argus.ai.FindingProposal ->
+                                        vm.applyAiFindingProposal(proposal)
+                                    is de.dataport.argus.ai.FollowUpProposal ->
+                                        vm.applyAiFollowUpProposal(proposal)
+                                }
+                            }
+                        )
                     }
                 }
                 composable("ai-benchmark") {
