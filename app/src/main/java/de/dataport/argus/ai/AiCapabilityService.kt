@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -34,6 +35,18 @@ class AiCapabilityService @Inject constructor(
             return AiRuntimeAvailability.Unsupported(
                 AiUnsupportedReason.MODEL_NOT_READABLE,
                 "Das ausgewählte Modell ist nicht mehr verfügbar."
+            )
+        }
+        if (model.trustedSha256 == null) {
+            return AiRuntimeAvailability.Unsupported(
+                AiUnsupportedReason.MODEL_NOT_READABLE,
+                "Das Modell besitzt keine vertrauenswürdige Import-SHA-256-Datei."
+            )
+        }
+        if (!sha256(model.path).equals(model.trustedSha256, ignoreCase = true)) {
+            return AiRuntimeAvailability.Unsupported(
+                AiUnsupportedReason.MODEL_NOT_READABLE,
+                "Das Modell wurde seit dem Import verändert."
             )
         }
         if (!isModelSizeSupported(model.byteSize)) {
@@ -76,5 +89,17 @@ class AiCapabilityService @Inject constructor(
 
         internal fun isModelSizeSupported(byteSize: Long): Boolean =
             byteSize in 1..MAX_AI_MODEL_BYTES
+
+        private fun sha256(path: String): String =
+            java.io.File(path).inputStream().buffered().use { input ->
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+                digest.digest().joinToString("") { "%02x".format(it) }
+            }
     }
 }

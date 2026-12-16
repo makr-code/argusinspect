@@ -1,5 +1,7 @@
 package de.dataport.argus.ai
 
+import kotlinx.serialization.Serializable
+
 data class AiModelDescriptor(
     val id: String,
     val displayName: String,
@@ -7,7 +9,8 @@ data class AiModelDescriptor(
     val fileName: String,
     val byteSize: Long,
     val runtime: String = "litertlm",
-    val source: String
+    val source: String,
+    val trustedSha256: String? = null
 )
 
 enum class AiUnsupportedReason {
@@ -33,6 +36,7 @@ sealed interface AiRuntimeAvailability {
     ) : AiRuntimeAvailability
 }
 
+@Serializable
 data class AgenticProbeResult(
     val structuredJson: Boolean,
     val selectedTool: String?,
@@ -40,6 +44,7 @@ data class AgenticProbeResult(
     val outputPreview: String
 )
 
+@Serializable
 data class AiBenchmarkResult(
     val modelId: String,
     val modelFileName: String,
@@ -51,6 +56,19 @@ data class AiBenchmarkResult(
     val prefillTokensPerSecond: Double,
     val decodeTokensPerSecond: Double,
     val agenticProbe: AgenticProbeResult,
-    val completedAtEpochMs: Long
+    val completedAtEpochMs: Long,
+    val modelSha256: String = "",
+    val modelFileSizeBytes: Long = 0,
+    val appVersion: String = "",
+    val deviceId: String = "",
+    val deviceDescription: String = "",
+    val androidApi: Int = 0,
+    val abi: String = "",
+    val ramHeadroomBytes: Long = 0,
+    val runtime: String = "litertlm",
+    val jsonValid: Boolean = agenticProbe.structuredJson,
+    val expectedToolValid: Boolean = agenticProbe.selectedTool == "recordBenchmarkNote",
+    val performanceOutputValid: Boolean = false,
+    val timestamp: String = "",
+    val suiteVersion: String = ""
 )
-

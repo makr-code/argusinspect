@@ -59,10 +59,21 @@ class AiModelCatalog @Inject constructor(
                         path = file.absolutePath,
                         fileName = file.name,
                         byteSize = file.length(),
-                        source = "private-files-directory"
+                        source = "private-files-directory",
+                        trustedSha256 = readTrustedSha256(file)
                     )
                 }
                 .toList()
+        }
+
+        internal fun sidecarFile(modelFile: File): File =
+            File(modelFile.parentFile, "${modelFile.name}.sha256")
+
+        internal fun readTrustedSha256(modelFile: File): String? {
+            val sidecar = sidecarFile(modelFile)
+            if (!sidecar.isFile || Files.isSymbolicLink(sidecar.toPath())) return null
+            val value = runCatching { sidecar.readText().trim().lowercase() }.getOrNull()
+            return value?.takeIf(ModelImportRepository::isValidSha256)
         }
 
         private fun isEligibleModelFile(file: File): Boolean =

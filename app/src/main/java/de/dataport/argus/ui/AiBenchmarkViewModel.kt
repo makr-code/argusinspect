@@ -1,15 +1,21 @@
 package de.dataport.argus.ui
 
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import de.dataport.argus.ai.AiBenchmarkResult
+import de.dataport.argus.ai.AiBenchmarkDevice
+import de.dataport.argus.ai.AiBenchmarkHistoryRepository
+import de.dataport.argus.ai.AiBenchmarkPolicy
+import de.dataport.argus.ai.AiBenchmarkRanking
 import de.dataport.argus.ai.AiBenchmarkRunner
 import de.dataport.argus.ai.AiCapabilityService
 import de.dataport.argus.ai.AiModelCatalog
 import de.dataport.argus.ai.AiModelDescriptor
 import de.dataport.argus.ai.AiRuntimeAvailability
+import de.dataport.argus.ai.LITERT_BENCHMARK_SUITE_VERSION
 import de.dataport.argus.ai.ModelImportRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -29,6 +35,8 @@ data class AiBenchmarkUiState(
     val expectedSha256: String = "",
     val running: Boolean = false,
     val result: AiBenchmarkResult? = null,
+    val history: List<AiBenchmarkResult> = emptyList(),
+    val ranking: AiBenchmarkRanking? = null,
     val error: String? = null
 )
 
@@ -42,6 +50,10 @@ internal sealed interface AiBenchmarkEvent {
     data class ImportProgress(val copied: Long, val expected: Long) : AiBenchmarkEvent
     data class BenchmarkStarted(val running: Boolean) : AiBenchmarkEvent
     data class BenchmarkCompleted(val result: AiBenchmarkResult) : AiBenchmarkEvent
+    data class HistoryLoaded(
+        val history: List<AiBenchmarkResult>,
+        val ranking: AiBenchmarkRanking
+    ) : AiBenchmarkEvent
     data class Failed(val message: String?) : AiBenchmarkEvent
 }
 
@@ -65,6 +77,10 @@ internal fun AiBenchmarkUiState.reduce(event: AiBenchmarkEvent): AiBenchmarkUiSt
             error = null
         )
         is AiBenchmarkEvent.BenchmarkCompleted -> copy(running = false, result = event.result)
+        is AiBenchmarkEvent.HistoryLoaded -> copy(
+            history = event.history,
+            ranking = event.ranking
+        )
         is AiBenchmarkEvent.Failed -> copy(
             importing = false,
             running = false,
@@ -77,7 +93,8 @@ class AiBenchmarkViewModel @Inject constructor(
     private val modelCatalog: AiModelCatalog,
     private val capabilityService: AiCapabilityService,
     private val importRepository: ModelImportRepository,
-    private val benchmarkRunner: AiBenchmarkRunner
+    private val benchmarkRunner: AiBenchmarkRunner,
+    private val historyRepository: AiBenchmarkHistoryRepository
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(AiBenchmarkUiState())
     val state = mutableState.asStateFlow()
@@ -94,7 +111,9 @@ class AiBenchmarkViewModel @Inject constructor(
                 ?.takeIf { id -> models.any { it.id == id } }
                 ?: models.firstOrNull()?.id
             send(AiBenchmarkEvent.ModelsLoaded(models, selected))
-            send(AiBenchmarkEvent.AvailabilityUpdated(capabilityService.availability(selected)))
+            val availability = capabilityService.availability(selected)
+            send(AiBenchmarkEvent.AvailabilityUpdated(availability))
+            loadHistory()
         }
     }
 
@@ -141,7 +160,17 @@ class AiBenchmarkViewModel @Inject constructor(
         benchmarkJob = viewModelScope.launch {
             send(AiBenchmarkEvent.BenchmarkStarted(true))
             runCatching { benchmarkRunner.benchmark(model) }
-                .onSuccess { send(AiBenchmarkEvent.BenchmarkCompleted(it)) }
+                .onSuccess { result ->
+                    val historyFailure = runCatching { historyRepository.append(result) }.exceptionOrNull()
+                    send(AiBenchmarkEvent.BenchmarkCompleted(result))
+                    loadHistory()
+                    if (historyFailure != null) {
+                        send(AiBenchmarkEvent.Failed(
+                            "Das Benchmark-Ergebnis konnte nicht gespeichert werden: " +
+                                (historyFailure.message ?: "Unbekannter Fehler.")
+                        ))
+                    }
+                }
                 .onFailure { failure ->
                     if (failure !is CancellationException) {
                         send(AiBenchmarkEvent.Failed(failure.message ?: "Benchmark fehlgeschlagen."))
@@ -167,6 +196,36 @@ class AiBenchmarkViewModel @Inject constructor(
                 }
                 .onFailure { send(AiBenchmarkEvent.Failed(it.message ?: "Löschen fehlgeschlagen.")) }
         }
+    }
+
+    fun clearHistory() {
+        if (mutableState.value.running) return
+        viewModelScope.launch {
+            runCatching { historyRepository.clear() }
+                .onSuccess { loadHistory() }
+                .onFailure { send(AiBenchmarkEvent.Failed(it.message ?: "Verlauf löschen fehlgeschlagen.")) }
+        }
+    }
+
+    fun exportHistory(uri: Uri) {
+        viewModelScope.launch {
+            runCatching { historyRepository.export(uri) }
+                .onFailure { send(AiBenchmarkEvent.Failed(it.message ?: "Export fehlgeschlagen.")) }
+        }
+    }
+
+    private suspend fun loadHistory() {
+        val history = historyRepository.load()
+        val availability = mutableState.value.availability
+        val abi = (availability as? AiRuntimeAvailability.Available)?.abi
+            ?: Build.SUPPORTED_ABIS.firstOrNull { it in AiCapabilityService.SUPPORTED_ABIS }
+            .orEmpty()
+        val ranking = AiBenchmarkPolicy.rank(
+            history,
+            AiBenchmarkDevice.currentId(abi),
+            LITERT_BENCHMARK_SUITE_VERSION
+        )
+        send(AiBenchmarkEvent.HistoryLoaded(history, ranking))
     }
 
     private fun send(event: AiBenchmarkEvent) {

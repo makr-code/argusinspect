@@ -59,6 +59,19 @@ class AiModelCatalogTest {
     }
 
     @Test
+    fun `catalog reads trusted sha from sidecar only`() {
+        val checksum = "a".repeat(64)
+        val model = File(root, "trusted.litertlm").apply { writeText("x") }
+        AiModelCatalog.sidecarFile(model).writeText("$checksum\n")
+        File(root, "untrusted.litertlm").writeText("x")
+
+        val models = AiModelCatalog.scanModels(root).associateBy { it.fileName }
+
+        assertEquals(checksum, models["trusted.litertlm"]?.trustedSha256)
+        assertEquals(null, models["untrusted.litertlm"]?.trustedSha256)
+    }
+
+    @Test
     fun `prepared models directory is a regular direct child`() {
         val filesDirectory = File(root, "files").apply { mkdirs() }
 

@@ -22,12 +22,17 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import android.content.Context
+import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
+import de.dataport.argus.BuildConfig
 import java.io.File
+import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+internal const val LITERT_BENCHMARK_SUITE_VERSION = "litert-phase0-2"
 
 interface AiBenchmarkRunner {
     suspend fun benchmark(model: AiModelDescriptor): AiBenchmarkResult
@@ -49,12 +54,19 @@ class LiteRtBenchmarkService @Inject constructor(
         }
         withContext(dispatcher) {
             withTimeout(BENCHMARK_TIMEOUT_MS) {
-                runBenchmark(capability.model)
+                runBenchmark(capability)
             }
         }
     }
 
-    private suspend fun runBenchmark(model: AiModelDescriptor): AiBenchmarkResult {
+    private suspend fun runBenchmark(
+        capability: AiRuntimeAvailability.Available
+    ): AiBenchmarkResult {
+        val model = capability.model
+        val modelSha256 = model.trustedSha256
+        check(!modelSha256.isNullOrBlank()) {
+            "Das Modell besitzt keine vertrauenswürdige Import-SHA-256-Datei."
+        }
         val cache = File(context.cacheDir, "litertlm-benchmark").apply { mkdirs() }
         var engine: Engine? = null
         return try {
@@ -131,7 +143,21 @@ class LiteRtBenchmarkService @Inject constructor(
                     elapsedMs = agentElapsedMs,
                     outputPreview = responseText.take(256)
                 ),
-                completedAtEpochMs = System.currentTimeMillis()
+                completedAtEpochMs = System.currentTimeMillis(),
+                modelSha256 = modelSha256,
+                modelFileSizeBytes = model.byteSize,
+                appVersion = BuildConfig.VERSION_NAME,
+                deviceId = AiBenchmarkDevice.currentId(capability.abi),
+                deviceDescription = "${Build.MANUFACTURER} ${Build.MODEL}",
+                androidApi = Build.VERSION.SDK_INT,
+                abi = capability.abi,
+                ramHeadroomBytes = capability.freeMemoryBytes,
+                runtime = capability.runtime,
+                jsonValid = probe.structuredJson,
+                expectedToolValid = probe.selectedTool == EXPECTED_TOOL,
+                performanceOutputValid = performance.toText().trim() == "1 2 3 4 5",
+                timestamp = Instant.ofEpochMilli(System.currentTimeMillis()).toString(),
+                suiteVersion = LITERT_BENCHMARK_SUITE_VERSION
             )
         } finally {
             engine?.close()
@@ -207,6 +233,7 @@ class LiteRtBenchmarkService @Inject constructor(
         const val PERFORMANCE_TOKEN_LIMIT = 64
         const val AGENTIC_TOKEN_LIMIT = 96
         const val BENCHMARK_TIMEOUT_MS = 60_000L
+        internal const val EXPECTED_TOOL = "recordBenchmarkNote"
     }
 }
 
@@ -220,6 +247,13 @@ class BenchmarkToolSet : ToolSet {
     fun inspectSyntheticTimer(
         @ToolParam(description = "The synthetic timer name.") timer: String
     ): String = timer
+}
+
+object AiBenchmarkDevice {
+    fun currentId(abi: String): String =
+        "${Build.FINGERPRINT}|$abi"
+
+    fun description(): String = "${Build.MANUFACTURER} ${Build.MODEL}"
 }
 
 internal data class AgenticProbeEvaluation(

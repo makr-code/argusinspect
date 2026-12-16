@@ -44,13 +44,20 @@ class ModelImportRepository @Inject constructor(
         val directory = catalog.directory()
         val targetName = uniqueTargetName(directory, sanitizeFileName(requestedName))
         val target = File(directory, targetName)
+        val sidecarTarget = AiModelCatalog.sidecarFile(target)
         val temporary = Files.createTempFile(
             directory.toPath(),
             ".$targetName.",
             ".importing"
         ).toFile()
+        val sidecarTemporary = Files.createTempFile(
+            directory.toPath(),
+            ".$targetName.",
+            ".sha256.importing"
+        ).toFile()
         val digest = MessageDigest.getInstance("SHA-256")
         var copied = 0L
+        var modelMoved = false
         try {
             resolver.openInputStream(uri)?.use { input ->
                 Files.newOutputStream(
@@ -75,15 +82,24 @@ class ModelImportRepository @Inject constructor(
             check(actualSha256 == normalizedExpectedSha256) {
                 "Die SHA-256-Prüfsumme des Modells stimmt nicht überein."
             }
+            writeTrustedSidecar(sidecarTemporary, actualSha256)
             moveAtomically(temporary, target)
+            modelMoved = true
+            moveAtomically(sidecarTemporary, sidecarTarget)
             val descriptor = catalog.findModel(target.name)
                 ?: error("Das importierte Modell konnte nicht indiziert werden.")
+            check(descriptor.trustedSha256 == actualSha256) {
+                "Die vertrauenswürdige Modellprüfsumme konnte nicht gespeichert werden."
+            }
             ImportedModel(
                 descriptor.copy(source = "saf-import"),
                 actualSha256
             )
         } catch (failure: Throwable) {
             Files.deleteIfExists(temporary.toPath())
+            Files.deleteIfExists(sidecarTemporary.toPath())
+            Files.deleteIfExists(sidecarTarget.toPath())
+            if (modelMoved) Files.deleteIfExists(target.toPath())
             throw failure
         }
     }
@@ -95,8 +111,7 @@ class ModelImportRepository @Inject constructor(
         check(
             file.canonicalFile.parentFile == directory.canonicalFile
         ) { "Das Modell liegt außerhalb des privaten Modellverzeichnisses." }
-        check(!Files.isSymbolicLink(file.toPath())) { "Symbolische Links werden nicht gelöscht." }
-        check(file.delete()) { "Das Modell konnte nicht gelöscht werden." }
+        deleteModelFiles(file)
     }
 
     private fun displayName(uri: Uri): String {
@@ -117,7 +132,9 @@ class ModelImportRepository @Inject constructor(
     private fun uniqueTargetName(directory: File, original: String): String {
         var candidate = original
         var counter = 1
-        while (File(directory, candidate).exists()) {
+        while (File(directory, candidate).exists() ||
+            AiModelCatalog.sidecarFile(File(directory, candidate)).exists()
+        ) {
             val base = original.removeSuffix(".litertlm")
             candidate = "${base}_${counter++}.litertlm"
         }
@@ -148,5 +165,25 @@ class ModelImportRepository @Inject constructor(
                     "Die erwartete SHA-256-Prüfsumme muss aus 64 Hexadezimalzeichen bestehen."
                 }
             }
+
+        internal fun writeTrustedSidecar(sidecar: File, sha256: String) {
+            sidecar.writeText("${normalizeSha256(sha256)}\n")
+        }
+
+        internal fun deleteModelFiles(modelFile: File) {
+            val sidecar = AiModelCatalog.sidecarFile(modelFile)
+            check(!Files.isSymbolicLink(modelFile.toPath())) {
+                "Symbolische Links werden nicht gelöscht."
+            }
+            if (Files.exists(sidecar.toPath())) {
+                check(!Files.isSymbolicLink(sidecar.toPath())) {
+                    "Die Modellprüfsumme darf kein symbolischer Link sein."
+                }
+            }
+            check(modelFile.delete()) { "Das Modell konnte nicht gelöscht werden." }
+            if (Files.exists(sidecar.toPath())) {
+                check(sidecar.delete()) { "Die Modellprüfsumme konnte nicht gelöscht werden." }
+            }
+        }
     }
 }

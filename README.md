@@ -24,11 +24,30 @@ CPU-Diagnose. Die App bündelt kein Modell, lädt keine Modelle herunter und sen
 ARGUS-Daten an einen Dienst. Ein Betreiber kann über die Android-Dateiauswahl oder durch ADB ein
 `.litertlm`-Modell in `filesDir/models` bereitstellen. Importierte Modelle bleiben im privaten
 App-Speicher, werden auf 8 GiB begrenzt und vor dem atomaren Umbenennen gegen eine vom Betreiber
-angegebene SHA-256-Prüfsumme verifiziert. Der Benchmark verwendet nur feste harmlose Testprompts.
-Er misst Initialisierung und näherungsweise Tokenraten sowie einen synthetischen, nicht
-ausführenden Tool-/JSON-Auswahltest. Dieser Eintrag existiert nur in Debug-Navigation und ist keine
-Produktivfunktion. Release-Builds bündeln weder die LiteRT-LM-Laufzeit noch native LiteRT-LM-Dateien
-und behalten die bisher unterstützten ABIs.
+angegebene SHA-256-Prüfsumme verifiziert. Die geprüfte Prüfsumme wird als private, vertrauenswürdige
+Sidecar-Datei `<modell>.sha256` gespeichert; Katalog und Benchmark lesen sie statt eine neue
+Prüfsumme anzunehmen. Ein Modell kann den Benchmark ohne diese Sidecar nicht starten. Beim Löschen
+werden Modell und Sidecar gemeinsam entfernt. Manuell per ADB bereitgestellte Modelle benötigen
+ebenfalls eine dazugehörige Sidecar mit exakt 64 kleinen hexadezimalen Zeichen und optionalem
+Zeilenumbruch.
+
+Der Benchmark verwendet nur feste harmlose Testprompts. Er misst Initialisierung, Zeit bis zum
+ersten Token und näherungsweise Tokenraten sowie einen synthetischen, nicht ausführenden
+Tool-/JSON-Auswahltest. Jedes Ergebnis enthält außerdem Modell-SHA-256 und -Dateigröße, App-Version,
+Gerät, Android-API, ABI, RAM-Freiraum, Laufzeit, Zeitstempel und Suite-Version. Ergebnisse werden nur
+im privaten Verzeichnis `files/ai-benchmarks` als JSONL geführt. Der Verlauf ist auf 100 Einträge
+und 2 MiB begrenzt und kann in der Debug-Oberfläche gelöscht oder als JSONL exportiert werden.
+
+Die Rangmatrix vergleicht ausschließlich den jeweils jüngsten Lauf pro Modell auf dem aktuellen
+Gerät mit derselben Suite-Version. Eine rein lokale, deterministische Policy vergibt Punkte nur,
+wenn alle harten Gates erfüllt sind: vertrauenswürdige Prüfsumme, bekannte Modellgröße,
+abgeschlossene Initialisierung, TTFT, positiver Decode-Durchsatz, gültiges JSON und Auswahl des
+erwarteten Tools. Fehlen Läufe oder sind alle gesperrt, gibt es keinen Gewinner. Die Matrix ist nur
+Diagnose und trifft ausdrücklich keine automatische Produktiv-Modellauswahl.
+
+Dieser Eintrag existiert nur in Debug-Navigation und ist keine Produktivfunktion. Release-Builds
+bündeln weder die LiteRT-LM-Laufzeit noch native LiteRT-LM-Dateien und behalten die bisher
+unterstützten ABIs.
 
 Der Debug-Benchmark unterstützt ausschließlich `arm64-v8a` und `x86_64`. LiteRT-LM 0.18.0 wird
 unter Apache-2.0 vertrieben; Hinweise zu Laufzeit- und Modelllizenzen stehen in
