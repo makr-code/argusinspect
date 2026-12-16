@@ -10,7 +10,8 @@ The original LiteRT-LM `LICENSE` and `THIRD_PARTY_NOTICE.txt` are packaged in de
 `assets/THIRD_PARTY_NOTICES/`. Release builds only compile benchmark source against the API and do
 not package the LiteRT-LM runtime or its native libraries.
 
-The debug dependency supplies runtime code for `arm64-v8a` and `x86_64`. This repository does not
+The debug dependency supplies runtime code for `arm64-v8a` and `x86_64` for both the diagnostic
+benchmark and the debug-only Phase 1 read-only assistant. This repository does not
 bundle, host, or download a language-model file. An operator who imports a `.litertlm` file into the
 debug-only benchmark must verify the model's own license, provenance, redistribution terms, and
 compatibility with LiteRT-LM and must supply a trusted SHA-256 checksum before import.

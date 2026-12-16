@@ -67,6 +67,12 @@ internal val appDestinations = listOf(
 ) + if (BuildConfig.DEBUG) {
     listOf(
         AppDestination(
+            "ai-assistant",
+            "Lokaler KI-Assistent",
+            "Lokaler KI-Assistent",
+            NavigationGroup.INSPECTIONS
+        ),
+        AppDestination(
             "ai-benchmark",
             "LiteRT-LM-Benchmark",
             "LiteRT-LM-Benchmark",

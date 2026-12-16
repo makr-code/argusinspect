@@ -34,6 +34,23 @@ Der Debug-Benchmark unterstützt ausschließlich `arm64-v8a` und `x86_64`. LiteR
 unter Apache-2.0 vertrieben; Hinweise zu Laufzeit- und Modelllizenzen stehen in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
+## Lokaler agentischer Assistent (Phase 1)
+
+Debug-Builds bieten unter „Kontrollen → Lokaler KI-Assistent“ zusätzlich einen ausschließlich
+lesenden Versuch mit dem Paket der aktuell ausgewählten Kontrolle. Die deterministische,
+embeddingfreie Suche arbeitet auf Paketwissen, Abschnitten, Fragen und Tag-Beschriftungen; sie ist
+auch ohne KI-Laufzeit in `main` kompilierbar. LiteRT-LM erhält nur eine eng begrenzte Tool-Liste:
+Wissenssuche, Fragensuche, Tag-Liste und eine datensparsame Kontrollübersicht. Schreibzugriffe,
+Abschluss, Löschung, DAOs, Netzwerk und Cloud sind für diese Tools nicht vorhanden.
+
+Die Oberfläche importiert, löscht oder speichert über den Assistenten weder Modelle noch Antworten.
+Prompts und Antworten bleiben nicht persistent. Ohne installiertes beziehungsweise nutzbares
+Modell wird keine KI-Antwort erzeugt. Sachliche Antworten werden verworfen, wenn das Modell keine
+oder eine nicht aus den tatsächlichen Tool-Ergebnissen stammende Zitier-ID liefert. Bei einer
+Enthaltung bleiben Zitate leer. Die Ausgabe darf die lokale Wissensbasis nicht durch erfundene
+Normen oder Quellen ergänzen; insbesondere ersetzt sie weder Genehmigungsbescheid noch fachrechtliche
+Prüfung. Die Produktionsroute ist in Release-Builds nicht vorhanden.
+
 ## Aufbau
 
 - `data/parser`: ZIP-Import nach einem YAML-definierten Paketvertrag. Paketmetadaten und optionale

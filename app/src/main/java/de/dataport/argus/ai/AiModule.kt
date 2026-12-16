@@ -12,5 +12,8 @@ abstract class AiModule {
     @Binds
     @Singleton
     abstract fun bindBenchmarkRunner(service: LiteRtBenchmarkService): AiBenchmarkRunner
-}
 
+    @Binds
+    @Singleton
+    abstract fun bindAssistantRunner(service: LiteRtAssistantService): AiAssistantRunner
+}

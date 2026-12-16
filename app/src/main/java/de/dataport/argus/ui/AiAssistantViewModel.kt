@@ -1,0 +1,161 @@
+package de.dataport.argus.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import de.dataport.argus.ai.AiAnswer
+import de.dataport.argus.ai.AiAssistantRequest
+import de.dataport.argus.ai.AiAssistantRunner
+import de.dataport.argus.ai.AiCapabilityService
+import de.dataport.argus.ai.AiModelCatalog
+import de.dataport.argus.ai.AiModelDescriptor
+import de.dataport.argus.ai.AiRuntimeAvailability
+import de.dataport.argus.ai.retrieval.ActiveQuestionContext
+import de.dataport.argus.ai.retrieval.AiInspectionContext
+import de.dataport.argus.domain.model.ChecklistPackage
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class AiAssistantUiState(
+    val packageId: String? = null,
+    val packageTitle: String? = null,
+    val models: List<AiModelDescriptor> = emptyList(),
+    val selectedModelId: String? = null,
+    val availability: AiRuntimeAvailability? = null,
+    val query: String = "",
+    val running: Boolean = false,
+    val answer: AiAnswer? = null,
+    val error: String? = null
+)
+
+@HiltViewModel
+class AiAssistantViewModel @Inject constructor(
+    private val modelCatalog: AiModelCatalog,
+    private val capabilityService: AiCapabilityService,
+    private val assistant: AiAssistantRunner
+) : ViewModel() {
+    private val mutableState = MutableStateFlow(AiAssistantUiState())
+    val state = mutableState.asStateFlow()
+    private var packageData: ChecklistPackage? = null
+    private var inspectionContext: AiInspectionContext? = null
+    private var activeQuestion: ActiveQuestionContext? = null
+    private var answerJob: Job? = null
+    private var scopeGeneration = 0L
+
+    init {
+        refreshModels()
+    }
+
+    fun setScope(
+        packageData: ChecklistPackage?,
+        inspectionContext: AiInspectionContext?,
+        activeQuestion: ActiveQuestionContext? = null
+    ) {
+        if (this.packageData == packageData &&
+            this.inspectionContext == inspectionContext &&
+            this.activeQuestion == activeQuestion
+        ) {
+            return
+        }
+        this.packageData = packageData
+        this.inspectionContext = inspectionContext
+        this.activeQuestion = activeQuestion
+        scopeGeneration++
+        answerJob?.cancel()
+        answerJob = null
+        mutableState.update {
+            it.copy(
+                packageId = packageData?.packageId,
+                packageTitle = packageData?.title,
+                answer = null,
+                error = null
+            )
+        }
+    }
+
+    fun refreshModels() {
+        viewModelScope.launch {
+            val models = modelCatalog.listModels()
+            val selected = mutableState.value.selectedModelId
+                ?.takeIf { id -> models.any { it.id == id } }
+                ?: models.firstOrNull()?.id
+            mutableState.update {
+                it.copy(models = models, selectedModelId = selected, answer = null, error = null)
+            }
+            updateAvailability(selected)
+        }
+    }
+
+    fun selectModel(id: String) {
+        if (mutableState.value.running) return
+        mutableState.update { it.copy(selectedModelId = id, answer = null, error = null) }
+        updateAvailability(id)
+    }
+
+    fun updateQuery(query: String) {
+        mutableState.update { it.copy(query = query, error = null) }
+    }
+
+    fun ask() {
+        val current = mutableState.value
+        if (current.running || current.query.trim().isEmpty()) return
+        val model = current.models.firstOrNull { it.id == current.selectedModelId }
+        val pkg = packageData
+        val context = inspectionContext
+        if (model == null || pkg == null || context == null) {
+            mutableState.update {
+                it.copy(
+                    error = if (model == null) {
+                        "Kein lokales Modell vorhanden. Es wird keine KI-Antwort erzeugt."
+                    } else {
+                        "Bitte zuerst eine Kontrolle und deren Paket auswählen."
+                    }
+                )
+            }
+            return
+        }
+        val generation = ++scopeGeneration
+        answerJob = viewModelScope.launch {
+            mutableState.update { it.copy(running = true, answer = null, error = null) }
+            runCatching {
+                assistant.answer(
+                    AiAssistantRequest(
+                        current.query.trim(),
+                        pkg,
+                        context,
+                        activeQuestion,
+                        model
+                    )
+                )
+            }.onSuccess { answer ->
+                if (generation == scopeGeneration) {
+                    mutableState.update { it.copy(running = false, answer = answer) }
+                }
+            }.onFailure { failure ->
+                if (generation != scopeGeneration) return@onFailure
+                if (failure !is CancellationException) {
+                    mutableState.update {
+                        it.copy(running = false, error = failure.message ?: "Assistent fehlgeschlagen.")
+                    }
+                } else {
+                    mutableState.update { it.copy(running = false) }
+                }
+            }
+        }
+    }
+
+    fun cancel() {
+        answerJob?.cancel()
+    }
+
+    private fun updateAvailability(modelId: String?) {
+        mutableState.update {
+            it.copy(availability = capabilityService.availability(modelId))
+        }
+    }
+}

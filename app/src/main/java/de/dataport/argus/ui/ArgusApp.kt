@@ -87,6 +87,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import de.dataport.argus.BuildConfig
 import de.dataport.argus.R
+import de.dataport.argus.ai.retrieval.AiInspectionContext
 import de.dataport.argus.data.local.DynamicFindingEntity
 import de.dataport.argus.data.local.FollowUpItemEntity
 import de.dataport.argus.data.local.InspectionResponseEntity
@@ -925,6 +926,24 @@ fun ArgusApp(
                 }
             }
             if (BuildConfig.DEBUG) {
+                composable("ai-assistant") {
+                    Page("Lokaler KI-Assistent", showTitle = false) {
+                        val activeInspection = visibleInspection
+                        val context = activeInspection?.let { current ->
+                            val questionIds = responses.map { it.questionId }.toSet()
+                            AiInspectionContext(
+                                status = current.status,
+                                responseCount = responses.size,
+                                answeredQuestionCount = questionIds.size,
+                                sectionCount = selectedPackage?.sections?.size ?: 0,
+                                questionCount = selectedPackage?.sections
+                                    ?.sumOf { it.questions.size } ?: 0,
+                                completedSectionCount = progress.count { it.status == "completed" }
+                            )
+                        }
+                        AiAssistantScreen(selectedPackage, context)
+                    }
+                }
                 composable("ai-benchmark") {
                     Page("LiteRT-LM-Benchmark", showTitle = false) {
                         AiBenchmarkScreen()
