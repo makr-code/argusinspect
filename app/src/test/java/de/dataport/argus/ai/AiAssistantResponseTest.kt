@@ -48,6 +48,36 @@ class AiAssistantResponseTest {
     }
 
     @Test
+    fun `hybrid plain text is grounded by deterministic evidence`() {
+        val result = validateHybridAssistantResponse(
+            "Emissionsmessung gemäß Norm 1 ist nachweisbar.",
+            ReadOnlyToolSnapshot(
+                listOf(AiToolCall("searchKnowledge", "Emissionen", 1)),
+                listOf(citation)
+            ),
+            skill()
+        )
+
+        assertFalse(result.abstained)
+        assertEquals(listOf("fact-1"), result.citations.map { it.factId })
+    }
+
+    @Test
+    fun `hybrid plain text rejects unsupported claim`() {
+        val result = validateHybridAssistantResponse(
+            "Die Anlage darf ohne Genehmigung betrieben werden.",
+            ReadOnlyToolSnapshot(
+                listOf(AiToolCall("searchKnowledge", "Genehmigung", 1)),
+                listOf(citation)
+            ),
+            skill()
+        )
+
+        assertTrue(result.abstained)
+        assertTrue(result.citations.isEmpty())
+    }
+
+    @Test
     fun `retrieved citation produces grounded answer`() {
         val calls = listOf(AiToolCall("searchKnowledge", "Norm", 1))
         val result = validateAssistantResponse(

@@ -96,6 +96,10 @@ Paket der aktuell ausgewählten Kontrolle. Die deterministische, embeddingfreie 
 Paketwissen, Abschnitte, Fragen und Tag-Beschriftungen. LiteRT-LM erhält nur eine eng begrenzte
 Tool-Liste: Wissenssuche, Fragensuche, Tag-Liste und eine datensparsame Kontrollübersicht.
 Schreibzugriffe, Abschluss, Löschung, DAOs, Netzwerk und Cloud sind für diese Tools nicht vorhanden.
+Für normale Rechercheantworten führt ARGUS erlaubte Read-only-Tools deterministisch vor der
+Modellanfrage aus. Das Modell erhält nur begrenzte lokale Evidenz und formuliert unstrukturierte
+Kurztexte; jeder Absatz muss anschließend durch die tatsächlich abgerufenen Quellen belegt sein.
+Vorschlags- und Tool-Agent-Ausgaben bleiben dagegen im strikten JSON-/Tool-Gate.
 
 Die Oberfläche importiert, löscht oder speichert über den Assistenten weder Modelle noch Antworten.
 Prompts und Antworten bleiben nicht persistent. Ohne installiertes beziehungsweise nutzbares

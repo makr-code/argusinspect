@@ -25,6 +25,14 @@ data class AiBenchmarkRanking(
 )
 
 object AiBenchmarkPolicy {
+    fun runtimeIsHealthy(result: AiBenchmarkResult): Boolean =
+        ModelImportRepository.isValidSha256(result.modelSha256) &&
+            result.modelFileSizeBytes > 0 &&
+            result.initMs > 0 &&
+            (result.timeToFirstTokenMs ?: -1) > 0 &&
+            result.decodeTokensPerSecond > 0.0 &&
+            result.decodeTokenCount > 0
+
     fun score(result: AiBenchmarkResult): AiBenchmarkScore {
         val gates = listOf(
             AiBenchmarkGate(

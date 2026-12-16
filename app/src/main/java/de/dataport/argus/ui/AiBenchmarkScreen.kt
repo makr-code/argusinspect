@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import de.dataport.argus.ai.AiRuntimeAvailability
+import de.dataport.argus.ai.AiBenchmarkPolicy
 import de.dataport.argus.ai.ModelImportRepository
 
 @Composable
@@ -203,6 +204,14 @@ internal fun AiBenchmarkScreen(viewModel: AiBenchmarkViewModel = hiltViewModel()
                             "${index + 1}. ${ranked.result.modelFileName} · $status · " +
                                 "${"%.1f".format(ranked.result.decodeTokensPerSecond)} Decode-Token/s · " +
                                 "${ranked.result.initMs} ms Init"
+                        )
+                        Text(
+                            if (AiBenchmarkPolicy.runtimeIsHealthy(ranked.result)) {
+                                "Laufzeitantwort vorhanden; autonomer Agent noch nicht qualifiziert."
+                            } else {
+                                "Keine belastbare Laufzeitantwort gemessen."
+                            },
+                            style = MaterialTheme.typography.bodySmall
                         )
                     }
                 }

@@ -8,6 +8,18 @@ import org.junit.Test
 
 class AiBenchmarkPolicyTest {
     @Test
+    fun `runtime health is separate from autonomous agent qualification`() {
+        val result = validResult().copy(
+            jsonValid = false,
+            expectedToolValid = false,
+            performanceOutputValid = false
+        )
+
+        assertTrue(AiBenchmarkPolicy.runtimeIsHealthy(result))
+        assertFalse(AiBenchmarkPolicy.score(result).hardGatesPassed)
+    }
+
+    @Test
     fun `hard gates reject incomplete or invalid result`() {
         val score = AiBenchmarkPolicy.score(validResult().copy(jsonValid = false))
 
