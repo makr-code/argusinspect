@@ -40,6 +40,12 @@ jobs:
         uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
       - name: Build and test
         run: ./gradlew build
+      - name: Enable Android emulator KVM
+        run: |
+          test -c /dev/kvm
+          sudo chown "$USER" /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm -a -w /dev/kvm
       - name: Run instrumented tests
         run: ./gradlew pixel9Api36DebugAndroidTest "-Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect"
       - name: Build release content packages
