@@ -30,6 +30,9 @@ Repository-Secrets `ARGUS_KEYSTORE_BASE64`, `ARGUS_KEYSTORE_PASSWORD`, `ARGUS_KE
 monoton steigenden VersionCode aus `10000 + GitHub-Run-Nummer`, verifiziert die APK-Signatur mit
 `apksigner` und veröffentlicht
 APK, Content-Pakete und Prüfsummen gemeinsam im GitHub-Release.
+Der Veröffentlichungsjob verwendet die GitHub-Environment `production`; dort kann eine verpflichtende
+Freigabe eingerichtet werden. Vor Veröffentlichung gleicht CI Paketname, VersionName und
+VersionCode des erzeugten APK direkt gegen den Release-Tag und die Run-Nummer ab.
 
 Die installierte App prüft stabile `v*`-Releases eigenständig. Nur Assets mit
 `argus-<version>-<versionCode>.apk` und gleichnamiger `.sha256` werden akzeptiert. ARGUS erzwingt

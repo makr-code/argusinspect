@@ -80,6 +80,17 @@ class MainActivityAccessibilityTest {
     }
 
     @Test
+    fun appUpdateIsAccessibleFromAdministrationNavigation() {
+        compose.waitUntilNodeExists("dashboard")
+        compose.onNodeWithTag("main-navigation-open").performClick()
+        compose.onNodeWithTag("navigation:app-update").performScrollTo().performClick()
+        compose.waitUntilNodeExists("app-update-screen")
+        compose.onNodeWithText("Erneut prüfen")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+    }
+
+    @Test
     fun packageTemplateExportActionIsAccessible() {
         compose.waitUntilNodeExists("dashboard")
         compose.onNodeWithTag("main-navigation-open").performClick()
